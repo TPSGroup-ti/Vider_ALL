@@ -1,0 +1,28 @@
+name: Computer AI tests
+
+on:
+  push:
+    branches: [feature/vela-computer-ai]
+    paths:
+      - "computer_ai/**"
+      - "tests/computer_ai/**"
+      - "requirements.txt"
+      - ".github/workflows/computer-ai-tests.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "computer_ai/**"
+      - "tests/computer_ai/**"
+      - "requirements.txt"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - run: python -m pip install -r requirements.txt
+      - run: pytest -q tests/computer_ai
