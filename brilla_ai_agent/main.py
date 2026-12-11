@@ -1,0 +1,228 @@
+# -*- coding: utf-8 -*-
+"""Brilla AI Agent Engine — isolated, persistent REST service."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
+from ipaddress import ip_address
+
+import requests
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+APP_NAME = "Brilla AI Agent Engine"
+DB_PATH = os.getenv("AGENT_DB_PATH", "data/agent.db")
+API_KEY = os.getenv("AGENT_API_KEY", "")
+REQUEST_TIMEOUT = int(os.getenv("AGENT_REQUEST_TIMEOUT", "30"))
+MAX_RESPONSE_BYTES = 1_000_000
+
+app = FastAPI(title=APP_NAME, version="2.0.0")
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def db() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+@app.on_event("startup")
+def initialize() -> None:
+    if not API_KEY:
+        raise RuntimeError("Set AGENT_API_KEY before starting this service.")
+    with db() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS tools (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS memories (
+            id TEXT PRIMARY KEY, content TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'general', created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY, prompt TEXT NOT NULL, tool_id TEXT,
+            status TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}',
+            result TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
+        CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+        """)
+
+
+def authorize(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
+    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+class ToolInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    url: str = Field(min_length=1, max_length=2048)
+    description: str = Field(default="", max_length=500)
+
+
+class MemoryInput(BaseModel):
+    content: str = Field(min_length=1, max_length=20000)
+    category: str = Field(default="general", max_length=80)
+
+
+class ThinkInput(BaseModel):
+    prompt: str = Field(min_length=1, max_length=10000)
+
+
+class ExecuteInput(BaseModel):
+    task_id: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+def validate_tool_url(raw: str) -> str:
+    parsed = urlparse(raw)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="Tool URL must be an HTTPS URL without embedded credentials.")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"}:
+        raise HTTPException(status_code=400, detail="Localhost tool URLs are not allowed.")
+    try:
+        address = ip_address(host)
+        if not address.is_global:
+            raise HTTPException(status_code=400, detail="Private and non-public IP addresses are not allowed.")
+    except ValueError:
+        pass
+    allowed = {h.strip().lower() for h in os.getenv("AGENT_ALLOWED_TOOL_HOSTS", "").split(",") if h.strip()}
+    if allowed and host not in allowed:
+        raise HTTPException(status_code=403, detail="Tool host is not in AGENT_ALLOWED_TOOL_HOSTS.")
+    return raw
+
+
+@app.get("/")
+def health():
+    return {"name": APP_NAME, "version": "2.0.0", "status": "online", "integration": "Brilla/Vider"}
+
+
+@app.get("/agent/tools", dependencies=[Depends(authorize)])
+def list_tools():
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM tools ORDER BY created_at DESC").fetchall()
+    return {"ok": True, "tools": [dict(row) for row in rows]}
+
+
+@app.post("/agent/tool/register", dependencies=[Depends(authorize)])
+def register_tool(item: ToolInput):
+    url = validate_tool_url(item.url)
+    tool_id = "tool_" + uuid.uuid4().hex[:12]
+    with db() as conn:
+        conn.execute("INSERT INTO tools VALUES (?, ?, ?, ?, ?)",
+                     (tool_id, item.name, url, item.description, now()))
+    return {"ok": True, "tool_id": tool_id}
+
+
+@app.post("/agent/memory/save", dependencies=[Depends(authorize)])
+def save_memory(item: MemoryInput):
+    memory_id = "mem_" + uuid.uuid4().hex[:12]
+    with db() as conn:
+        conn.execute("INSERT INTO memories VALUES (?, ?, ?, ?)",
+                     (memory_id, item.content, item.category, now()))
+    return {"ok": True, "memory_id": memory_id}
+
+
+@app.get("/agent/memory/list", dependencies=[Depends(authorize)])
+def list_memory(category: str | None = None, limit: int = 100):
+    limit = max(1, min(limit, 500))
+    with db() as conn:
+        if category:
+            rows = conn.execute("SELECT * FROM memories WHERE category=? ORDER BY created_at DESC LIMIT ?",
+                                (category, limit)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM memories ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+    return {"ok": True, "memory": [dict(row) for row in rows]}
+
+
+@app.post("/agent/think", dependencies=[Depends(authorize)])
+def think(item: ThinkInput):
+    prompt = item.prompt.strip()
+    tokens = {t for t in re.findall(r"[\w-]{3,}", prompt.lower())}
+    with db() as conn:
+        tools = conn.execute("SELECT * FROM tools ORDER BY created_at DESC").fetchall()
+        memories = conn.execute("SELECT * FROM memories ORDER BY created_at DESC LIMIT 500").fetchall()
+        scored = []
+        for tool in tools:
+            terms = set(re.findall(r"[\w-]{3,}", (tool["name"] + " " + tool["description"]).lower()))
+            score = len(tokens & terms)
+            if score:
+                scored.append((score, tool))
+        selected = max(scored, key=lambda x: x[0])[1] if scored else None
+        related = []
+        for memory in memories:
+            content_terms = set(re.findall(r"[\w-]{3,}", memory["content"].lower()))
+            if tokens & content_terms:
+                related.append(dict(memory))
+                if len(related) >= 10:
+                    break
+        task_id = "task_" + uuid.uuid4().hex[:12]
+        conn.execute("INSERT INTO tasks (id,prompt,tool_id,status,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                     (task_id, prompt, selected["id"] if selected else None,
+                      "planned" if selected else "needs_tool", "{}", now(), now()))
+    return {"ok": True, "task_id": task_id, "selected_tool": dict(selected) if selected else None,
+            "related_memory": related, "status": "planned" if selected else "needs_tool"}
+
+
+@app.post("/agent/execute", dependencies=[Depends(authorize)])
+def execute(item: ExecuteInput):
+    with db() as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id=?", (item.task_id,)).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task["status"] == "running":
+            raise HTTPException(status_code=409, detail="Task is already running")
+        if not task["tool_id"]:
+            raise HTTPException(status_code=409, detail="No tool selected; register a matching tool first")
+        tool = conn.execute("SELECT * FROM tools WHERE id=?", (task["tool_id"],)).fetchone()
+        if not tool:
+            raise HTTPException(status_code=404, detail="Registered tool no longer exists")
+        conn.execute("UPDATE tasks SET status='running', payload=?, updated_at=? WHERE id=?",
+                     (json.dumps(item.payload), now(), item.task_id))
+    try:
+        response = requests.post(tool["url"], json=item.payload, timeout=REQUEST_TIMEOUT,
+                                 headers={"Content-Type": "application/json"})
+        body = response.text[:MAX_RESPONSE_BYTES]
+        if not response.ok:
+            raise RuntimeError(f"Tool returned HTTP {response.status_code}: {body[:1000]}")
+        try:
+            result: Any = response.json()
+        except ValueError:
+            result = {"text": body}
+        serialized = json.dumps(result, ensure_ascii=False, default=str)
+        with db() as conn:
+            conn.execute("UPDATE tasks SET status='succeeded', result=?, error=NULL, updated_at=? WHERE id=?",
+                         (serialized, now(), item.task_id))
+        return {"ok": True, "task_id": item.task_id, "status": "succeeded", "result": result}
+    except Exception as exc:
+        with db() as conn:
+            conn.execute("UPDATE tasks SET status='failed', error=?, updated_at=? WHERE id=?",
+                         (str(exc)[:2000], now(), item.task_id))
+        raise HTTPException(status_code=502, detail=f"Tool execution failed: {str(exc)[:500]}")
+
+
+@app.get("/agent/tasks/{task_id}", dependencies=[Depends(authorize)])
+def get_task(task_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Task not found")
+    result = dict(row)
+    if result.get("result"):
+        result["result"] = json.loads(result["result"])
+    result["payload"] = json.loads(result["payload"])
+    return {"ok": True, "task": result}
