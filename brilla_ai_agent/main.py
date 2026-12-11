@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -95,11 +96,14 @@ def validate_tool_url(raw: str) -> str:
     if host in {"localhost", "localhost.localdomain"}:
         raise HTTPException(status_code=400, detail="Localhost tool URLs are not allowed.")
     try:
-        address = ip_address(host)
-        if not address.is_global:
-            raise HTTPException(status_code=400, detail="Private and non-public IP addresses are not allowed.")
+        addresses = {ip_address(host)}
     except ValueError:
-        pass
+        try:
+            addresses = {ip_address(item[4][0]) for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+        except socket.gaierror:
+            raise HTTPException(status_code=400, detail="Tool hostname could not be resolved.")
+    if not addresses or any(not address.is_global for address in addresses):
+        raise HTTPException(status_code=400, detail="Private and non-public IP addresses are not allowed.")
     allowed = {h.strip().lower() for h in os.getenv("AGENT_ALLOWED_TOOL_HOSTS", "").split(",") if h.strip()}
     if allowed and host not in allowed:
         raise HTTPException(status_code=403, detail="Tool host is not in AGENT_ALLOWED_TOOL_HOSTS.")
@@ -195,7 +199,7 @@ def execute(item: ExecuteInput):
                      (json.dumps(item.payload), now(), item.task_id))
     try:
         response = requests.post(tool["url"], json=item.payload, timeout=REQUEST_TIMEOUT,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json"}, allow_redirects=False)
         body = response.text[:MAX_RESPONSE_BYTES]
         if not response.ok:
             raise RuntimeError(f"Tool returned HTTP {response.status_code}: {body[:1000]}")
