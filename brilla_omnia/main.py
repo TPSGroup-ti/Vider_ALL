@@ -263,3 +263,29 @@ def evaluate_multi_agent(item: EvaluationInput, actor: str = Depends(creator)):
         return {"results": results, "evaluation_type": "heuristic_not_fact_verification"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class EmbeddedKnowledgeDocumentInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=500000)
+    source: str = Field(default="user", max_length=200)
+    endpoint: str = Field(min_length=10, max_length=500)
+    model: str = Field(min_length=1, max_length=120)
+    api_key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]{2,100}$")
+
+
+@app.post("/omnia/knowledge/documents/embed", dependencies=[Depends(auth)])
+def add_embedded_knowledge_document(item: EmbeddedKnowledgeDocumentInput, actor: str = Depends(creator)):
+    try:
+        endpoint = core._validate_endpoint(item.endpoint)
+        embedded = connector.embed(endpoint=endpoint, model=item.model,
+                                   api_key_env=item.api_key_env, text=item.text)
+        document = knowledge.add_document(title=item.title, text=item.text, source=item.source,
+                                          embedding=embedded["embedding"], actor=actor)
+        return {"ok": True, "document": document,
+                "embedding": {"model": embedded["model"], "dimensions": len(embedded["embedding"]),
+                              "usage": embedded.get("usage")}}
+    except (ValueError, PermissionDenied) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Embedding provider request failed") from exc
