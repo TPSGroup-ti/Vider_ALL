@@ -18,7 +18,9 @@ class MCPHTTPClient:
         parsed = urlparse(endpoint)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("MCP endpoint must use HTTPS and contain no embedded credentials")
-        if self.allowed_hosts and parsed.hostname.lower() not in self.allowed_hosts:
+        if not self.allowed_hosts:
+            raise ValueError("OMNIA_MCP_ALLOWED_HOSTS must contain an explicit hostname allowlist")
+        if parsed.hostname.lower() not in self.allowed_hosts:
             raise ValueError("MCP host is not in the configured allowlist")
         return endpoint
 
