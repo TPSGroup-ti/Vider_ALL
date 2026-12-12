@@ -1,12 +1,13 @@
 import unittest
 import os
-from brilla_omnia.core import OmniaCore, ApprovalRequired, PermissionDenied
+from brilla_ai_agent.omnia.core import OmniaCore, ApprovalRequired, PermissionDenied
 
 
 class OmniaCoreTests(unittest.TestCase):
     def setUp(self):
         self.core = OmniaCore(db_path=":memory:", creator_id="creator")
         os.environ["TEST_AI_KEY"] = "unit-test-secret"
+        os.environ["OMNIA_ALLOWED_HOSTS"] = "ai.example.com"
 
     def test_provider_registration_and_capability_discovery(self):
         provider = self.core.register_provider(
