@@ -2,7 +2,7 @@ name: Brilla integrated service tests
 
 on:
   push:
-    branches: [feature/brilla-integrated]
+    branches: [feature/brilla-integrated, feat/brilla-skynet-v1-federation]
   pull_request:
     branches: [main]
 
