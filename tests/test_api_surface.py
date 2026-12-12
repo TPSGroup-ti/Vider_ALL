@@ -21,6 +21,10 @@ class OmniaAPISurfaceTests(unittest.TestCase):
             "/evaluate",
             "/agents/requests",
             "/agents/requests/{run_id}/approve",
+            "/cognition/plans",
+            "/cognition/plans/{plan_id}/approve",
+            "/cognition/plans/{plan_id}/next",
+            "/cognition/plans/{plan_id}/steps/{step_id}/complete",
         }
         self.assertTrue(expected.issubset(paths))
 
