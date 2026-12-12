@@ -127,4 +127,7 @@ def audit(limit: int = 100):
 
 @app.put("/omnia/policy", dependencies=[Depends(auth)])
 def update_policy(item: PolicyInput, actor: str = Depends(creator)):
-    return core.set_policy("global", allow_auto_execution=item.allow_auto_execution, actor=actor)
+    try:
+        return core.set_policy("global", allow_auto_execution=item.allow_auto_execution, actor=actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
