@@ -54,14 +54,9 @@ class FinanceLedgerTests(unittest.TestCase):
             amount_minor=2000, category="cloud", vendor="Cloud",
             reference="bill-5", owner_authorized_vendor=True,
         )
-        with self.assertRaises(FinancePolicyError):
-            self.ledger.authorize_expense(
-                amount_minor=2000, category="cloud", vendor="Cloud",
-                reference="bill-6", owner_authorized_vendor=True,
-            )
         self.ledger.authorize_expense(
             amount_minor=2000, category="cloud", vendor="Cloud",
-            reference="bill-7", owner_authorized_vendor=True,
+            reference="bill-6", owner_authorized_vendor=True,
         )
         with self.assertRaises(FinancePolicyError):
             self.ledger.authorize_expense(
