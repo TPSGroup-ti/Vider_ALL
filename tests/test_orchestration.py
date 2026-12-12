@@ -18,6 +18,7 @@ class MultiAgentOrchestrationTests(unittest.TestCase):
         self.core = OmniaCore(db_path=":memory:", creator_id="creator")
         os.environ["AGENT_A_KEY"] = "secret-a"
         os.environ["AGENT_B_KEY"] = "secret-b"
+        os.environ["OMNIA_ALLOWED_HOSTS"] = "a.example.com,b.example.com"
         self.core.register_provider(name="agent-a", model="model-a", endpoint="https://a.example.com/v1",
                                     api_key_env="AGENT_A_KEY", capabilities=["research"])
         self.core.register_provider(name="agent-b", model="model-b", endpoint="https://b.example.com/v1",
