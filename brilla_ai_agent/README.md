@@ -52,3 +52,32 @@ Required additional environment variables:
 
 OMNIA routes require `X-OMNIA-KEY`; creator-only operations also require `X-CREATOR-ID`.
 The legacy Brilla Agent routes continue to require `X-API-Key`. Existing `AGENT_DB_PATH` data is not migrated or overwritten.
+
+
+## BRILLA SKYNET v1 — Opt-in AI Federation
+
+The first release provides a consent-based peer registry and control plane only.
+Each peer is registered by the creator with an HTTPS endpoint, declared
+capabilities, and an explicit consent version. A one-time peer token is returned
+at registration; only its SHA-256 hash is stored. Peers can heartbeat and revoke
+their own membership. The creator can revoke peers or pause/resume discovery
+with the global federation kill switch.
+
+This release does **not** install agents, scan for third-party AI systems,
+propagate code, bypass access controls, or remotely execute peer commands.
+Federated execution is intentionally disabled; any future task exchange must add
+per-task scopes, peer-side approval, signed requests, rate limits, audit trails,
+and a separately reviewed protocol.
+
+Set `OMNIA_FEDERATION_DB_PATH=/app/data/federation.db` on persistent storage
+(or retain the shared OMNIA database path). Keep `OMNIA_API_KEY` and
+`OMNIA_CREATOR_ID` in the hosting provider's secret manager.
+
+Routes (under `/omnia`):
+- `GET /federation/status`, `GET /federation/peers?capability=...`
+- `POST /federation/peers` (creator only; explicit consent required; token shown once)
+- `POST /federation/heartbeat` and `POST /federation/self/revoke` (peer token)
+- `POST /federation/peers/{id}/revoke`, `PUT /federation/state`, `GET /federation/audit` (creator only)
+
+All routes also require `X-OMNIA-KEY`. The creator-only routes require
+`X-CREATOR-ID`. Peer routes additionally require `X-FEDERATION-TOKEN`.
