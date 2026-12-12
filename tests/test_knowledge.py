@@ -1,6 +1,6 @@
 import unittest
-from brilla_omnia.core import OmniaCore
-from brilla_omnia.knowledge import KnowledgeStore
+from brilla_ai_agent.omnia.core import OmniaCore
+from brilla_ai_agent.omnia.knowledge import KnowledgeStore
 
 
 class KnowledgeTests(unittest.TestCase):
