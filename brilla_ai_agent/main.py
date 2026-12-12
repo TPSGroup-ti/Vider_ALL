@@ -230,3 +230,12 @@ def get_task(task_id: str):
         result["result"] = json.loads(result["result"])
     result["payload"] = json.loads(result["payload"])
     return {"ok": True, "task": result}
+
+
+# Integrated BRILLA OMNIA module. Existing /agent routes and storage remain unchanged.
+try:
+    from .omnia.main import app as omnia_app
+except ImportError:  # Docker image runs this file as top-level "main"
+    from omnia.main import app as omnia_app
+
+app.mount("/omnia", omnia_app, name="brilla-omnia")
