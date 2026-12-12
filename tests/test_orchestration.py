@@ -31,7 +31,7 @@ class MultiAgentOrchestrationTests(unittest.TestCase):
         self.assertEqual(len(self.connector.calls), 0)
         result = self.orchestrator.approve_and_run(request["id"], actor="creator")
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(len(result["ranked_candidates"]), 2)
+        self.assertEqual(len(result["result"]["ranked_candidates"]), 2)
         self.assertEqual(len(self.connector.calls), 2)
 
     def test_non_creator_cannot_request_or_approve_multi_agent_run(self):
