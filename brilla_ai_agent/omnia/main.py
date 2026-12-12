@@ -517,7 +517,7 @@ def set_federation_state(item: FederationStateInput, actor: str = Depends(creato
 def federation_audit(limit: int = 100):
     return {"events": federation.audit_events(limit)}
 
-// BRILLA AGI Cognitive Architecture 1.0 — bounded, auditable cognitive services.
+# BRILLA AGI Cognitive Architecture 1.0 - bounded, auditable cognitive services.
 from .reasoning import GeneralReasoner
 from .learning import ContinuousLearner
 from .memory_engine import LongTermMemory
