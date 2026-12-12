@@ -8,7 +8,6 @@ class MCPHTTPTests(unittest.TestCase):
     def test_initialize_and_tools_list_follow_mcp_json_rpc(self, post):
         init = Mock(status_code=200, headers={"Mcp-Session-Id": "session-123"},
                     headers_get=None, text='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"demo","version":"1"}}}')
-        init.headers.get = lambda key, default=None: "session-123" if key == "Mcp-Session-Id" else default
         init.json.return_value = {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"demo","version":"1"}}}
         tools = Mock(status_code=200)
         tools.headers.get.return_value = "application/json"
@@ -18,6 +17,11 @@ class MCPHTTPTests(unittest.TestCase):
         result = client.list_tools("https://mcp.example.com/mcp")
         self.assertEqual(result[0]["name"], "search")
         self.assertEqual(post.call_args_list[2].kwargs["headers"]["Mcp-Session-Id"], "session-123")
+
+    def test_requires_nonempty_host_allowlist(self):
+        client = MCPHTTPClient()
+        with self.assertRaises(ValueError):
+            client.list_tools("https://mcp.example.com/mcp")
 
     def test_rejects_non_https_or_unapproved_host(self):
         client = MCPHTTPClient(allowed_hosts={"mcp.example.com"})
