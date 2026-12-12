@@ -81,3 +81,33 @@ Routes (under `/omnia`):
 
 All routes also require `X-OMNIA-KEY`. The creator-only routes require
 `X-CREATOR-ID`. Peer routes additionally require `X-FEDERATION-TOKEN`.
+
+
+## BRILLA AGI Cognitive Architecture 1.0 — bounded development release
+
+This is a seven-module cognitive foundation, not a claim of AGI or production readiness.
+The modules are evidence-grounded reasoning, consent-based continuous-learning review,
+persistent provenance-aware memory, approval-gated DAG planning, test-and-owner-gated
+self-improvement evaluation, hypothesis/observation tracking, and fail-closed safety
+governance. All stateful AGI modules use `OMNIA_AGI_DB_PATH` (defaults to
+`OMNIA_DB_PATH`, then `data/omnia_agi.db`).
+
+Authenticated routes (mounted under `/omnia`):
+- `POST /agi/reason`
+- `POST /agi/learning/feedback`, `POST /agi/learning/{id}/approve`
+- `POST /agi/memory`, `GET /agi/memory/search`
+- `POST /agi/plans`, `POST /agi/plans/{id}/approve`, `POST /agi/plans/{id}/next`
+- `POST /agi/improvements/evaluate`
+- `POST /agi/discovery/hypotheses`, observation and assessment routes
+- `POST /agi/governance/evaluate`
+
+Creator authorization is required for state changes. Learning feedback requires explicit
+consent and owner review before becoming an approved insight. Plans require owner approval
+before steps can be claimed. Self-improvement evaluates supplied test/score evidence only;
+it does not edit source files, merge code, or deploy. Scientific discovery records
+observations and provenance; it does not execute arbitrary experiment code. The current
+memory search is lexical, not vector/semantic retrieval. Governance auto-approves only
+low-risk reversible sandbox work; production and external operations require human review.
+
+Before production use, validate shared-database concurrency, backups/restore, migration
+strategy, API-level authorization tests, observability, and persistent budget/audit controls.

@@ -516,3 +516,206 @@ def set_federation_state(item: FederationStateInput, actor: str = Depends(creato
 @app.get("/federation/audit", dependencies=[Depends(auth), Depends(creator)])
 def federation_audit(limit: int = 100):
     return {"events": federation.audit_events(limit)}
+
+# BRILLA AGI Cognitive Architecture 1.0 - bounded, auditable cognitive services.
+from .reasoning import GeneralReasoner
+from .learning import ContinuousLearner
+from .memory_engine import LongTermMemory
+from .planning import AutonomousPlanner, PlanValidationError as AGIPlanValidationError
+from .self_improvement import SelfImprovementEngine
+from .scientific import ScientificDiscovery
+from .safety_governance import SafetyGovernance
+
+agi_db_path = os.getenv("OMNIA_AGI_DB_PATH", os.getenv("OMNIA_DB_PATH", "data/omnia_agi.db"))
+agi_reasoner = GeneralReasoner()
+agi_learner = ContinuousLearner(agi_db_path, owner_id=CREATOR_ID)
+agi_memory = LongTermMemory(agi_db_path)
+agi_planner = AutonomousPlanner(agi_db_path, owner_id=CREATOR_ID)
+agi_improvement = SelfImprovementEngine()
+agi_science = ScientificDiscovery(agi_db_path, owner_id=CREATOR_ID)
+agi_governance = SafetyGovernance(agi_db_path, owner_id=CREATOR_ID)
+
+
+class AGIReasonInput(BaseModel):
+    question: str = Field(min_length=1, max_length=12000)
+    evidence: list[dict] = Field(default_factory=list, max_length=100)
+    constraints: list[str] = Field(default_factory=list, max_length=30)
+
+
+class AGIFeedbackInput(BaseModel):
+    task_id: str = Field(min_length=1, max_length=120)
+    feedback: str = Field(min_length=1, max_length=10000)
+    rating: int = Field(ge=1, le=5)
+    consent: bool
+
+
+class AGIMemoryInput(BaseModel):
+    content: str = Field(min_length=1, max_length=50000)
+    source: str = Field(min_length=1, max_length=500)
+    category: str = Field(default="general", max_length=80)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+
+
+class AGIPlanInput(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    steps: list[dict] = Field(min_length=1, max_length=100)
+
+
+class AGIImprovementInput(BaseModel):
+    change_id: str = Field(min_length=1, max_length=200)
+    baseline_score: float
+    candidate_score: float
+    tests_passed: bool
+    human_approved: bool = False
+
+
+class AGIHypothesisInput(BaseModel):
+    statement: str = Field(min_length=1, max_length=2000)
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+class AGIObservationInput(BaseModel):
+    observation: str = Field(min_length=1, max_length=4000)
+    supports: bool
+    source: str = Field(min_length=1, max_length=500)
+
+
+class AGIGovernanceInput(BaseModel):
+    action: str = Field(min_length=1, max_length=120)
+    environment: str = Field(min_length=1, max_length=40)
+    risk: str
+    reversible: bool
+    external_system: bool = False
+    owner_consent: bool = False
+
+
+@app.post("/agi/reason", dependencies=[Depends(auth)])
+def agi_reason(item: AGIReasonInput):
+    try:
+        return {"reasoning": agi_reasoner.analyze(
+            item.question, evidence=item.evidence, constraints=item.constraints
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/agi/learning/feedback", dependencies=[Depends(auth)])
+def agi_record_feedback(item: AGIFeedbackInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "insight": agi_learner.record_feedback(
+            task_id=item.task_id, feedback=item.feedback, rating=item.rating,
+            actor=actor, consent=item.consent
+        )}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/agi/learning/{insight_id}/approve", dependencies=[Depends(auth)])
+def agi_approve_learning(insight_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "insight": agi_learner.approve_insight(insight_id, actor=actor)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/agi/memory", dependencies=[Depends(auth)])
+def agi_remember(item: AGIMemoryInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "memory": agi_memory.remember(
+            item.content, source=item.source, category=item.category, tags=item.tags
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/agi/memory/search", dependencies=[Depends(auth)])
+def agi_search_memory(q: str, limit: int = 10):
+    try:
+        return {"results": agi_memory.search(q, limit=limit)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/agi/plans", dependencies=[Depends(auth)])
+def agi_create_plan(item: AGIPlanInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "plan": agi_planner.create_plan(item.goal, item.steps, actor=actor)}
+    except (AGIPlanValidationError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/agi/plans/{plan_id}/approve", dependencies=[Depends(auth)])
+def agi_approve_plan(plan_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "plan": agi_planner.approve_plan(plan_id, actor=actor)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/agi/plans/{plan_id}/next", dependencies=[Depends(auth)])
+def agi_claim_next_step(plan_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "step": agi_planner.claim_next_step(plan_id, actor=actor)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/agi/improvements/evaluate", dependencies=[Depends(auth)])
+def agi_evaluate_improvement(item: AGIImprovementInput, actor: str = Depends(creator)):
+    return {"evaluation": agi_improvement.evaluate_change(**item.model_dump())}
+
+
+@app.post("/agi/discovery/hypotheses", dependencies=[Depends(auth)])
+def agi_register_hypothesis(item: AGIHypothesisInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "hypothesis": agi_science.register_hypothesis(
+            item.statement, rationale=item.rationale, actor=actor
+        )}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/agi/discovery/hypotheses/{hypothesis_id}/observations", dependencies=[Depends(auth)])
+def agi_record_observation(hypothesis_id: str, item: AGIObservationInput,
+                           actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "observation": agi_science.record_observation(
+            hypothesis_id, observation=item.observation, supports=item.supports,
+            source=item.source, actor=actor
+        )}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/agi/discovery/hypotheses/{hypothesis_id}/assessment", dependencies=[Depends(auth)])
+def agi_assess_hypothesis(hypothesis_id: str):
+    try:
+        return {"assessment": agi_science.assess(hypothesis_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/agi/governance/evaluate", dependencies=[Depends(auth)])
+def agi_evaluate_governance(item: AGIGovernanceInput, actor: str = Depends(creator)):
+    try:
+        return {"decision": agi_governance.evaluate(**item.model_dump(), actor=actor)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc

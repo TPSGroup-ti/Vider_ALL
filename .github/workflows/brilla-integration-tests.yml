@@ -2,9 +2,9 @@ name: Brilla integrated service tests
 
 on:
   push:
-    branches: [feature/brilla-integrated, feat/brilla-skynet-v1-federation]
+    branches: [feature/brilla-integrated, feat/brilla-skynet-v1-federation, feat/brilla-agi-cognitive-architecture-v1]
   pull_request:
-    branches: [main]
+    branches: [main, feat/brilla-operational-readiness-roadmap-v1]
 
 jobs:
   test:
