@@ -1,14 +1,14 @@
 import os
 import unittest
 from unittest.mock import Mock, patch
-from brilla_omnia.connectors.openai_compatible import OpenAICompatibleConnector
+from brilla_ai_agent.omnia.connectors.openai_compatible import OpenAICompatibleConnector
 
 
 class EmbeddingConnectorTests(unittest.TestCase):
     def setUp(self):
         os.environ["TEST_EMBEDDING_KEY"] = "test-secret"
 
-    @patch("brilla_omnia.connectors.openai_compatible.requests.post")
+    @patch("brilla_ai_agent.omnia.connectors.openai_compatible.requests.post")
     def test_returns_embedding_vector_from_provider(self, post):
         response = Mock()
         response.raise_for_status.return_value = None
