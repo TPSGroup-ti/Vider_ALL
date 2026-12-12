@@ -73,7 +73,9 @@ class OmniaCore:
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Provider endpoint must be HTTPS and must not contain embedded credentials")
         allowed = {x.strip().lower() for x in os.getenv("OMNIA_ALLOWED_HOSTS", "").split(",") if x.strip()}
-        if allowed and parsed.hostname.lower() not in allowed:
+        if not allowed:
+            raise ValueError("OMNIA_ALLOWED_HOSTS must contain an explicit provider hostname allowlist")
+        if parsed.hostname.lower() not in allowed:
             raise ValueError("Provider host is not in OMNIA_ALLOWED_HOSTS")
         return endpoint.rstrip("/")
 
