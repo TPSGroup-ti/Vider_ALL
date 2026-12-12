@@ -12,6 +12,7 @@ class FinanceLedgerTests(unittest.TestCase):
             str(Path(self.tmp.name) / "finance.db"),
             monthly_spend_limit=5000,
             per_transaction_limit=2000,
+            authorized_vendors={"Cloud Provider", "Cloud", "API Provider"},
         )
 
     def tearDown(self):
@@ -57,6 +58,15 @@ class FinanceLedgerTests(unittest.TestCase):
             self.ledger.authorize_expense(
                 amount_minor=2000, category="cloud", vendor="Cloud",
                 reference="bill-6", owner_authorized_vendor=True,
+            )
+        self.ledger.authorize_expense(
+            amount_minor=2000, category="cloud", vendor="Cloud",
+            reference="bill-7", owner_authorized_vendor=True,
+        )
+        with self.assertRaises(FinancePolicyError):
+            self.ledger.authorize_expense(
+                amount_minor=2000, category="cloud", vendor="Cloud",
+                reference="bill-8", owner_authorized_vendor=True,
             )
 
     def test_idempotency_prevents_duplicate_income(self):
