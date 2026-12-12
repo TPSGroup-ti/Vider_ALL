@@ -176,6 +176,8 @@ class OmniaCore:
     def set_policy(self, policy_id: str, *, allow_auto_execution: bool, actor: str) -> dict:
         if actor != self.creator_id:
             raise PermissionDenied("Only the creator may change policy")
+        if allow_auto_execution:
+            raise ValueError("Automatic execution is disabled in this release; explicit approval is required")
         with self._lock:
             self._conn.execute("UPDATE policies SET allow_auto_execution=? WHERE id=1",
                                (int(allow_auto_execution),))
