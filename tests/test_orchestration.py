@@ -1,7 +1,7 @@
 import os
 import unittest
-from brilla_omnia.core import OmniaCore, PermissionDenied
-from brilla_omnia.orchestration import MultiAgentOrchestrator
+from brilla_ai_agent.omnia.core import OmniaCore, PermissionDenied
+from brilla_ai_agent.omnia.orchestration import MultiAgentOrchestrator
 
 
 class FakeConnector:
