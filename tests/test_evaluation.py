@@ -1,5 +1,5 @@
 import unittest
-from brilla_omnia.evaluation import evaluate_candidates
+from brilla_ai_agent.omnia.evaluation import evaluate_candidates
 
 
 class EvaluationTests(unittest.TestCase):
