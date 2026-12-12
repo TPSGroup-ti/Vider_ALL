@@ -1,0 +1,44 @@
+import os
+import unittest
+
+os.environ["AGENT_API_KEY"] = "agent-test-key"
+os.environ["AGENT_DB_PATH"] = ":memory:"
+os.environ["OMNIA_API_KEY"] = "omnia-test-key"
+os.environ["OMNIA_CREATOR_ID"] = "creator-test"
+os.environ["OMNIA_DB_PATH"] = ":memory:"
+os.environ["OMNIA_ALLOWED_HOSTS"] = "ai.example.com"
+os.environ["OMNIA_MCP_ALLOWED_HOSTS"] = "mcp.example.com"
+
+from brilla_ai_agent.main import app as brilla_app
+
+
+class IntegratedBrillaTests(unittest.TestCase):
+    def test_omnia_is_mounted_inside_existing_brilla_app(self):
+        mount = next((route for route in brilla_app.routes
+                      if getattr(route, "path", None) == "/omnia"), None)
+        self.assertIsNotNone(mount)
+        child_paths = {route.path for route in mount.app.routes}
+        self.assertIn("/providers", child_paths)
+        self.assertIn("/knowledge/documents/embed", child_paths)
+        self.assertIn("/agents/requests/{run_id}/approve", child_paths)
+
+    def test_existing_agent_routes_remain_registered(self):
+        paths = {getattr(route, "path", None) for route in brilla_app.routes}
+        self.assertIn("/agent/think", paths)
+        self.assertIn("/agent/execute", paths)
+
+    def test_omnia_provider_registration_requires_explicit_allowlist(self):
+        from brilla_ai_agent.omnia.core import OmniaCore
+        core = OmniaCore(db_path=":memory:", creator_id="creator-test")
+        os.environ.pop("OMNIA_ALLOWED_HOSTS", None)
+        with self.assertRaises(ValueError):
+            core.register_provider(name="bad", model="m", endpoint="https://ai.example.com/v1",
+                                   api_key_env="PROVIDER_KEY", capabilities=["chat"])
+        os.environ["OMNIA_ALLOWED_HOSTS"] = "ai.example.com"
+        provider = core.register_provider(name="good", model="m", endpoint="https://ai.example.com/v1",
+                                          api_key_env="PROVIDER_KEY", capabilities=["chat"])
+        self.assertEqual(provider["name"], "good")
+
+
+if __name__ == "__main__":
+    unittest.main()
