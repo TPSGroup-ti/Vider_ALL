@@ -49,3 +49,5 @@ This is an integration foundation, not universal AI control. It currently suppor
 Run `python -m unittest discover -s tests -v`. GitHub Actions runs the same command for pushes to this feature branch and pull requests targeting main.
 
 Before production, review the MCP server's tool descriptions and permissions, configure a narrow hostname allowlist, keep API keys in secret storage, and test against a non-production MCP server. Do not expose this API publicly without TLS and strong secret rotation.
+
+- POST `/omnia/knowledge/documents/embed` (creator): call an authorized OpenAI-compatible embeddings endpoint and persist the resulting vector with the document. Configure the provider host in `OMNIA_ALLOWED_HOSTS` and the key in the host secret store.
