@@ -30,7 +30,7 @@ class CognitiveArchitectureTests(unittest.TestCase):
         self.assertIn("hypotheses", result)
 
     def test_learning_requires_consent_and_human_approval(self):
-        learner = ContinuousLearner(self.db)
+        learner = ContinuousLearner(self.db, owner_id="owner")
         pending = learner.record_feedback(
             task_id="task-1", feedback="The summary omitted a source",
             rating=2, actor="owner", consent=True,
@@ -70,7 +70,7 @@ class CognitiveArchitectureTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             planner.claim_next_step(plan["id"], actor="owner")
         planner.approve_plan(plan["id"], actor="owner")
-        self.assertEqual(planner.claim_next_step(plan["id"], actor="owner")["id"], "collect")
+        self.assertEqual(planner.claim_next_step(plan["id"], actor="owner")["step_id"], "collect")
         with self.assertRaises(PlanValidationError):
             planner.create_plan("Cycle", [
                 {"id": "a", "title": "A", "depends_on": ["b"]},
