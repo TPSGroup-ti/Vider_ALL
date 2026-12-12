@@ -7,7 +7,8 @@ This module is the first finance-control foundation for a future self-funding Br
 - Integer minor-unit money representation (for example, cents or satang).
 - Idempotent income references to reduce duplicate bookkeeping.
 - Explicit vendor allow-list checks.
-- Cash-balance, per-transaction, and monthly spend limits.
+- Cash-balance, per-transaction, and monthly operational spend limits.
+- A separate target monthly budget, displayed for planning only and never treated as available credit or spend authority.
 - Expense reservations recorded as `authorized_pending_payment`.
 
 ## Important limits
@@ -35,10 +36,11 @@ from brilla_ai_agent.omnia.finance import FinanceLedger
 
 ledger = FinanceLedger(
     "/app/data/finance.db",
-    monthly_spend_limit=5000,       # minor currency units
+    monthly_spend_limit=5000,       # enforceable funded cap, in minor currency units
     per_transaction_limit=2000,
+    target_monthly_budget_minor=100_000_000_000,  # USD 1B target expressed in cents
     authorized_vendors={"approved-cloud-vendor"},
 )
 ```
 
-The current implementation is a bookkeeping and policy component only. Do not interpret `authorized_for_payment` as a completed payment or as a bank/payment-provider authorization.
+The current implementation is a bookkeeping and policy component only. The target budget is a planning target, not a credit facility, cash balance, payment mandate, or authorization to spend. `monthly_spend_limit` is the operational ceiling and must be set no higher than verified available funding and the owner's separately confirmed provider limits. Do not interpret `authorized_for_payment` as a completed payment or as a bank/payment-provider authorization.
