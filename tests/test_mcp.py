@@ -1,10 +1,10 @@
 import unittest
 from unittest.mock import Mock, patch
-from brilla_omnia.connectors.mcp_http import MCPHTTPClient
+from brilla_ai_agent.omnia.connectors.mcp_http import MCPHTTPClient
 
 
 class MCPHTTPTests(unittest.TestCase):
-    @patch("brilla_omnia.connectors.mcp_http.requests.post")
+    @patch("brilla_ai_agent.omnia.connectors.mcp_http.requests.post")
     def test_initialize_and_tools_list_follow_mcp_json_rpc(self, post):
         init = Mock(status_code=200, headers={"Mcp-Session-Id": "session-123"},
                     headers_get=None, text='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"demo","version":"1"}}}')
