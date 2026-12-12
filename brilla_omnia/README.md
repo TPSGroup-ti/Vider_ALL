@@ -51,3 +51,8 @@ Run `python -m unittest discover -s tests -v`. GitHub Actions runs the same comm
 Before production, review the MCP server's tool descriptions and permissions, configure a narrow hostname allowlist, keep API keys in secret storage, and test against a non-production MCP server. Do not expose this API publicly without TLS and strong secret rotation.
 
 - POST `/omnia/knowledge/documents/embed` (creator): call an authorized OpenAI-compatible embeddings endpoint and persist the resulting vector with the document. Configure the provider host in `OMNIA_ALLOWED_HOSTS` and the key in the host secret store.
+
+- POST `/omnia/agents/requests` (creator): create a multi-provider run in pending state.
+- GET `/omnia/agents/requests/{run_id}`: inspect the selected providers and run state.
+- POST `/omnia/agents/requests/{run_id}/approve` (creator): call each selected provider and rank successful answers. Provider failures are returned individually.
+- POST `/omnia/knowledge/search`: submit a query and optional query embedding vector for hybrid retrieval. Use the same embedding model and vector dimensions used when ingesting documents.
