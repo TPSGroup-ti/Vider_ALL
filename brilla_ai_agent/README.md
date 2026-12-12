@@ -30,3 +30,25 @@ Call the service from Brilla's server-side backend using its base URL and API ke
 
 ## Safety
 Only HTTPS tool URLs are accepted. Private/local IP targets are rejected. Set an exact host allowlist for production. Use a persistent volume for SQLite; for multiple replicas, migrate storage to PostgreSQL before scaling. Tool endpoints must still enforce their own authentication and authorization.
+
+
+## Integrated BRILLA OMNIA
+BRILLA OMNIA is mounted inside this same FastAPI service; no second service is required.
+Its API is available under `/omnia`, while the existing `/agent` API and its SQLite database remain unchanged.
+
+Required additional environment variables:
+- `OMNIA_API_KEY`: separate long random secret for OMNIA routes (header `X-OMNIA-KEY`).
+- `OMNIA_CREATOR_ID`: creator identity used by the approval gate (header `X-CREATOR-ID`).
+- `OMNIA_DB_PATH=/app/data/omnia.db`: persistent OMNIA database path.
+- `OMNIA_ALLOWED_HOSTS=api.example.com`: exact comma-separated provider hostname allowlist. Empty values reject provider registration.
+- `OMNIA_MCP_ALLOWED_HOSTS=mcp.example.com`: exact comma-separated MCP hostname allowlist. Empty values reject MCP network access.
+- Provider credentials such as `OPENAI_API_KEY` must be stored as Railway service secrets, never committed to Git.
+
+### OMNIA API routes (same host)
+- `/omnia/providers`, `/omnia/tasks`, `/omnia/tasks/{id}/approve`, `/omnia/tasks/{id}/execute`
+- `/omnia/knowledge/documents`, `/omnia/knowledge/documents/embed`, `/omnia/knowledge/search`
+- `/omnia/knowledge/graph`, `/omnia/mcp/tools`, `/omnia/mcp/calls`
+- `/omnia/agents/requests`, `/omnia/evaluate`, `/omnia/audit`
+
+OMNIA routes require `X-OMNIA-KEY`; creator-only operations also require `X-CREATOR-ID`.
+The legacy Brilla Agent routes continue to require `X-API-Key`. Existing `AGENT_DB_PATH` data is not migrated or overwritten.
