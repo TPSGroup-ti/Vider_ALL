@@ -421,3 +421,98 @@ def complete_cognitive_step(plan_id: str, step_id: str, item: CognitiveStepResul
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# BRILLA SKYNET v1 — opt-in federation control plane.
+# This registry only discovers and authenticates consenting peers. It does not
+# install agents, propagate code, or remotely execute commands.
+from .federation import FederationRegistry, FederationPermissionError
+
+federation = FederationRegistry(
+    os.getenv("OMNIA_FEDERATION_DB_PATH", os.getenv("OMNIA_DB_PATH", "data/omnia.db")),
+    creator_id=CREATOR_ID,
+)
+
+
+class FederationPeerInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    endpoint: str = Field(min_length=10, max_length=500)
+    capabilities: list[str] = Field(min_length=1, max_length=30)
+    consent_version: str = Field(min_length=1, max_length=40)
+    consent_acknowledged: bool
+
+
+class FederationStateInput(BaseModel):
+    enabled: bool
+
+
+def federation_peer(token: str | None = Header(default=None, alias="X-FEDERATION-TOKEN")):
+    try:
+        return federation.authenticate_node(token or "")
+    except FederationPermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@app.get("/federation/status", dependencies=[Depends(auth)])
+def federation_status():
+    return federation.status()
+
+
+@app.get("/federation/peers", dependencies=[Depends(auth)])
+def federation_peers(capability: str | None = None):
+    return {"peers": federation.discover(capability)}
+
+
+@app.post("/federation/peers", dependencies=[Depends(auth)])
+def register_federation_peer(item: FederationPeerInput, actor: str = Depends(creator)):
+    if item.consent_acknowledged is not True:
+        raise HTTPException(status_code=400, detail="Explicit peer consent is required")
+    try:
+        return {"ok": True, **federation.register(
+            actor=actor, name=item.name, endpoint=item.endpoint,
+            capabilities=item.capabilities, consent_version=item.consent_version
+        )}
+    except FederationPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/federation/heartbeat", dependencies=[Depends(auth)])
+def federation_heartbeat(peer: dict = Depends(federation_peer),
+                         token: str = Header(default="", alias="X-FEDERATION-TOKEN")):
+    try:
+        return {"ok": True, "peer": federation.heartbeat(token)}
+    except FederationPermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@app.post("/federation/peers/{node_id}/revoke", dependencies=[Depends(auth)])
+def revoke_federation_peer(node_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "peer": federation.revoke(actor=actor, node_id=node_id)}
+    except FederationPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/federation/self/revoke", dependencies=[Depends(auth)])
+def revoke_self_federation_peer(peer: dict = Depends(federation_peer)):
+    try:
+        return {"ok": True, "peer": federation.revoke(actor=peer["id"], node_id=peer["id"])}
+    except FederationPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.put("/federation/state", dependencies=[Depends(auth)])
+def set_federation_state(item: FederationStateInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, **federation.set_enabled(actor=actor, enabled=item.enabled)}
+    except FederationPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.get("/federation/audit", dependencies=[Depends(auth), Depends(creator)])
+def federation_audit(limit: int = 100):
+    return {"events": federation.audit_events(limit)}
