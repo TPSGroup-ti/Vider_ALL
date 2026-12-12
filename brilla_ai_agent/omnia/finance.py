@@ -20,13 +20,19 @@ class FinanceLedger:
         *,
         monthly_spend_limit: int,
         per_transaction_limit: int,
+        target_monthly_budget_minor: int | None = None,
         authorized_vendors: set[str] | None = None,
     ) -> None:
         self._validate_amount(monthly_spend_limit)
         self._validate_amount(per_transaction_limit)
+        target = monthly_spend_limit if target_monthly_budget_minor is None else target_monthly_budget_minor
+        self._validate_amount(target)
         if per_transaction_limit > monthly_spend_limit:
             raise FinancePolicyError("Per-transaction limit cannot exceed monthly limit")
+        if monthly_spend_limit > target:
+            raise FinancePolicyError("Operational monthly limit cannot exceed the target budget")
         self.monthly_spend_limit = monthly_spend_limit
+        self.target_monthly_budget_minor = target
         self.per_transaction_limit = per_transaction_limit
         self.authorized_vendors = {v.strip().casefold() for v in (authorized_vendors or set()) if v.strip()}
         self._lock = threading.RLock()
@@ -166,6 +172,7 @@ class FinanceLedger:
                 "available_minor": income - expenses,
                 "monthly_spend_minor": self._sum("expense", month_only=True),
                 "monthly_limit_minor": self.monthly_spend_limit,
+                "target_monthly_budget_minor": self.target_monthly_budget_minor,
             }
 
     def entries(self, limit: int = 100) -> list[dict[str, Any]]:

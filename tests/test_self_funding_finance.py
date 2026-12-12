@@ -70,6 +70,34 @@ class FinanceLedgerTests(unittest.TestCase):
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(self.ledger.balance()["income_minor"], 1000)
 
+    def test_target_budget_is_separate_from_enforceable_monthly_spend_limit(self):
+        target = 100_000_000_000  # USD 1B expressed in cents
+        self.ledger.close()
+        self.ledger = FinanceLedger(
+            str(Path(self.tmp.name) / "finance-target.db"),
+            monthly_spend_limit=5000,
+            per_transaction_limit=2000,
+            target_monthly_budget_minor=target,
+            authorized_vendors={"Cloud"},
+        )
+        self.assertEqual(self.ledger.balance()["target_monthly_budget_minor"], target)
+        self.assertEqual(self.ledger.balance()["monthly_limit_minor"], 5000)
+        self.ledger.record_income(amount_minor=10000, source="settled_revenue", reference="target-income")
+        with self.assertRaises(FinancePolicyError):
+            self.ledger.authorize_expense(
+                amount_minor=6000, category="cloud", vendor="Cloud",
+                reference="over-operational-cap", owner_authorized_vendor=True,
+            )
+
+    def test_target_budget_cannot_be_lower_than_operational_limit(self):
+        with self.assertRaises(FinancePolicyError):
+            FinanceLedger(
+                str(Path(self.tmp.name) / "invalid-target.db"),
+                monthly_spend_limit=5000,
+                per_transaction_limit=2000,
+                target_monthly_budget_minor=4999,
+            )
+
     def test_invalid_money_amounts_are_rejected(self):
         for amount in (0, -1, True, 1.5):
             with self.subTest(amount=amount):
