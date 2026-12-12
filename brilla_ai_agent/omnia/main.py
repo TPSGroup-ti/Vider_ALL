@@ -352,3 +352,72 @@ def get_mcp_call_request(call_id: str):
         raise HTTPException(status_code=404, detail="MCP request not found")
     request["arguments"] = json.loads(request["arguments"])
     return {"request": request}
+
+
+# Bounded cognitive task graph. This layer plans and tracks work; it does not grant
+# itself tool access or execute external actions without the existing creator gates.
+from .cognitive_runtime import CognitiveRuntime, PlanValidationError
+
+cognition = CognitiveRuntime(os.getenv("OMNIA_DB_PATH", "data/omnia.db"), creator_id=CREATOR_ID)
+
+
+class CognitivePlanInput(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    steps: list[dict] = Field(min_length=1, max_length=20)
+
+
+class CognitiveStepResultInput(BaseModel):
+    result: dict = Field(default_factory=dict)
+
+
+@app.post("/cognition/plans", dependencies=[Depends(auth)])
+def create_cognitive_plan(item: CognitivePlanInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "plan": cognition.create_plan(item.goal, item.steps, actor=actor)}
+    except (PlanValidationError, PermissionDenied) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/cognition/plans/{plan_id}", dependencies=[Depends(auth)])
+def get_cognitive_plan(plan_id: str):
+    plan = cognition.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Cognitive plan not found")
+    return {"plan": plan}
+
+
+@app.post("/cognition/plans/{plan_id}/approve", dependencies=[Depends(auth)])
+def approve_cognitive_plan(plan_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "plan": cognition.approve_plan(plan_id, actor=actor)}
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/cognition/plans/{plan_id}/next", dependencies=[Depends(auth)])
+def claim_cognitive_step(plan_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "step": cognition.claim_next_step(plan_id, actor=actor)}
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/cognition/plans/{plan_id}/steps/{step_id}/complete", dependencies=[Depends(auth)])
+def complete_cognitive_step(plan_id: str, step_id: str, item: CognitiveStepResultInput,
+                            actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "plan": cognition.complete_step(
+            plan_id, step_id, actor=actor, result=item.result
+        )}
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
