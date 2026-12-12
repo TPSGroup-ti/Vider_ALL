@@ -12,7 +12,7 @@ class MCPHTTPTests(unittest.TestCase):
         tools = Mock(status_code=200)
         tools.headers.get.return_value = "application/json"
         tools.json.return_value = {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search","inputSchema":{"type":"object"}}]}}
-        post.side_effect = [init, Mock(status_code=200, headers={}, text=""), tools]
+        post.side_effect = [init, Mock(status_code=202, headers={}, content=b"", text=""), tools]
         client = MCPHTTPClient(allowed_hosts={"mcp.example.com"})
         result = client.list_tools("https://mcp.example.com/mcp")
         self.assertEqual(result[0]["name"], "search")
