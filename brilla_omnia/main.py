@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 from brilla_omnia.core import OmniaCore, ApprovalRequired, PermissionDenied
 from brilla_omnia.connectors.openai_compatible import OpenAICompatibleConnector
+import requests
+import json
 
 APP_KEY = os.getenv("OMNIA_API_KEY", "")
 CREATOR_ID = os.getenv("OMNIA_CREATOR_ID", "creator")
@@ -131,3 +133,133 @@ def update_policy(item: PolicyInput, actor: str = Depends(creator)):
         return core.set_policy("global", allow_auto_execution=item.allow_auto_execution, actor=actor)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+from brilla_omnia.knowledge import KnowledgeStore
+from brilla_omnia.connectors.mcp_http import MCPHTTPClient
+from brilla_omnia.evaluation import evaluate_candidates
+
+knowledge = KnowledgeStore(core)
+
+
+class KnowledgeDocumentInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=500000)
+    source: str = Field(default="user", max_length=200)
+    embedding: list[float] | None = None
+
+
+class GraphRelationInput(BaseModel):
+    source: str = Field(min_length=1, max_length=200)
+    relation: str = Field(min_length=1, max_length=100)
+    target: str = Field(min_length=1, max_length=200)
+    source_type: str = Field(default="concept", max_length=80)
+    target_type: str = Field(default="concept", max_length=80)
+
+
+class MCPToolsInput(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=1000)
+    api_key_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{2,100}$")
+
+
+class MCPCallInput(MCPToolsInput):
+    tool_name: str = Field(min_length=1, max_length=200)
+    arguments: dict = Field(default_factory=dict)
+
+
+class EvaluationCandidate(BaseModel):
+    provider: str = Field(default="unknown", max_length=120)
+    answer: str = Field(min_length=1, max_length=30000)
+
+
+class EvaluationInput(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    candidates: list[EvaluationCandidate] = Field(min_length=1, max_length=12)
+
+
+def mcp_client() -> MCPHTTPClient:
+    hosts = {host.strip().lower() for host in os.getenv("OMNIA_MCP_ALLOWED_HOSTS", "").split(",") if host.strip()}
+    return MCPHTTPClient(allowed_hosts=hosts, timeout=int(os.getenv("OMNIA_REQUEST_TIMEOUT", "45")))
+
+
+@app.post("/omnia/knowledge/documents", dependencies=[Depends(auth)])
+def add_knowledge_document(item: KnowledgeDocumentInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "document": knowledge.add_document(**item.model_dump(), actor=actor)}
+    except (ValueError, PermissionDenied) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/omnia/knowledge/search", dependencies=[Depends(auth)])
+def search_knowledge(q: str, limit: int = 8):
+    return {"results": knowledge.search(q, limit=limit)}
+
+
+@app.post("/omnia/knowledge/graph/relations", dependencies=[Depends(auth)])
+def add_graph_relation(item: GraphRelationInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "relation": knowledge.add_relation(**item.model_dump(), actor=actor)}
+    except (ValueError, PermissionDenied) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/omnia/knowledge/graph", dependencies=[Depends(auth)])
+def get_knowledge_graph(entity: str | None = None):
+    return knowledge.graph(entity)
+
+
+@app.post("/omnia/mcp/tools", dependencies=[Depends(auth)])
+def discover_mcp_tools(item: MCPToolsInput, actor: str = Depends(creator)):
+    try:
+        tools = mcp_client().list_tools(item.endpoint, api_key_env=item.api_key_env)
+        core._audit(actor, "mcp.tools_discovered", item.endpoint, {"count": len(tools)})
+        return {"tools": tools}
+    except (ValueError, RuntimeError, requests.RequestException) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/omnia/mcp/calls", dependencies=[Depends(auth)])
+def request_mcp_call(item: MCPCallInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "request": knowledge.create_mcp_call(
+            endpoint=item.endpoint, tool_name=item.tool_name, arguments=item.arguments,
+            api_key_env=item.api_key_env, actor=actor
+        )}
+    except (ValueError, PermissionDenied) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/omnia/mcp/calls/{call_id}/approve", dependencies=[Depends(auth)])
+def approve_mcp_call(call_id: str, actor: str = Depends(creator)):
+    call = knowledge.get_mcp_call(call_id)
+    if not call:
+        raise HTTPException(status_code=404, detail="MCP request not found")
+    if call["status"] != "awaiting_approval":
+        raise HTTPException(status_code=409, detail="MCP request is not awaiting approval")
+    try:
+        discovered = mcp_client().list_tools(call["endpoint"], api_key_env=call["api_key_env"])
+        if not any(tool.get("name") == call["tool_name"] for tool in discovered):
+            raise HTTPException(status_code=409, detail="Requested tool is not exposed by the MCP server")
+        knowledge.mark_mcp_call(call_id, actor=actor, status="executing")
+        result = mcp_client().call_tool(
+            call["endpoint"], call["tool_name"], json.loads(call["arguments"]),
+            api_key_env=call["api_key_env"]
+        )
+        return {"ok": True, "request": knowledge.mark_mcp_call(
+            call_id, actor=actor, status="succeeded", result=result
+        )}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        knowledge.mark_mcp_call(call_id, actor=actor, status="failed", result={"error": str(exc)[:500]})
+        raise HTTPException(status_code=502, detail="MCP tool execution failed; see audit log") from exc
+
+
+@app.post("/omnia/evaluate", dependencies=[Depends(auth)])
+def evaluate_multi_agent(item: EvaluationInput, actor: str = Depends(creator)):
+    try:
+        results = evaluate_candidates(item.prompt, [candidate.model_dump() for candidate in item.candidates])
+        core._audit(actor, "agents.evaluated", "multi-agent", {"candidate_count": len(results)})
+        return {"results": results, "evaluation_type": "heuristic_not_fact_verification"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
