@@ -289,3 +289,66 @@ def add_embedded_knowledge_document(item: EmbeddedKnowledgeDocumentInput, actor:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Embedding provider request failed") from exc
+
+
+from brilla_omnia.orchestration import MultiAgentOrchestrator
+orchestrator = MultiAgentOrchestrator(core, connector)
+
+
+class MultiAgentRequestInput(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    capability: str = Field(min_length=1, max_length=80)
+    provider_ids: list[str] | None = Field(default=None, max_length=12)
+
+
+class KnowledgeSearchInput(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    embedding: list[float] | None = None
+    limit: int = Field(default=8, ge=1, le=50)
+
+
+@app.post("/omnia/agents/requests", dependencies=[Depends(auth)])
+def request_multi_agent_run(item: MultiAgentRequestInput, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "run": orchestrator.request(
+            item.prompt, capability=item.capability, actor=actor, provider_ids=item.provider_ids
+        )}
+    except (ValueError, PermissionDenied) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/omnia/agents/requests/{run_id}", dependencies=[Depends(auth)])
+def get_multi_agent_run(run_id: str):
+    run = orchestrator.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Multi-agent run not found")
+    return {"run": run}
+
+
+@app.post("/omnia/agents/requests/{run_id}/approve", dependencies=[Depends(auth)])
+def approve_multi_agent_run(run_id: str, actor: str = Depends(creator)):
+    try:
+        return {"ok": True, "run": orchestrator.approve_and_run(run_id, actor=actor)}
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/omnia/knowledge/search", dependencies=[Depends(auth)])
+def search_knowledge_hybrid(item: KnowledgeSearchInput):
+    try:
+        return {"results": knowledge.search(item.query, embedding=item.embedding, limit=item.limit)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/omnia/mcp/calls/{call_id}", dependencies=[Depends(auth), Depends(creator)])
+def get_mcp_call_request(call_id: str):
+    request = knowledge.get_mcp_call(call_id)
+    if not request:
+        raise HTTPException(status_code=404, detail="MCP request not found")
+    request["arguments"] = json.loads(request["arguments"])
+    return {"request": request}
