@@ -50,6 +50,10 @@ class OmniaCoreTests(unittest.TestCase):
         events = self.core.audit_events()
         self.assertTrue(any(event["action"] == "task.approved" for event in events))
 
+    def test_creator_cannot_enable_automatic_execution_in_this_release(self):
+        with self.assertRaises(ValueError):
+            self.core.set_policy("global", allow_auto_execution=True, actor="creator")
+
     def test_provider_registration_rejects_plain_http(self):
         with self.assertRaises(ValueError):
             self.core.register_provider(name="bad", model="m", endpoint="http://ai.example.com/v1",
