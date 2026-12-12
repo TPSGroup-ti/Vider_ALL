@@ -222,6 +222,7 @@ class CognitiveRuntime:
     @staticmethod
     def _step_dict(row: sqlite3.Row) -> dict:
         data = dict(row)
+        data["id"] = data.pop("step_id")
         data["depends_on"] = json.loads(data["depends_on"])
         data["result"] = json.loads(data["result"]) if data["result"] else None
         return data
