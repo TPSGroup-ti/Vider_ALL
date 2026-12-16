@@ -61,6 +61,42 @@ class IntegratedBrillaTests(unittest.TestCase):
             finally:
                 main_module.DB_PATH = previous_path
 
+    def test_self_evolving_routes_are_registered(self):
+        paths = {getattr(route, "path", None) for route in brilla_app.routes}
+        self.assertIn("/agent/evolution/systems", paths)
+        self.assertIn("/agent/evolution/assess", paths)
+        self.assertIn("/agent/evolution/proposals", paths)
+        self.assertIn("/agent/evolution/proposals/{proposal_id}/approve", paths)
+
+    def test_evolution_proposal_requires_approval_before_coding_job(self):
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_module.DB_PATH = str(Path(temp_dir) / "agent.db")
+            try:
+                main_module.initialize()
+                main_module.ensure_evolution_tables()
+                proposed = main_module.create_evolution_proposal(
+                    main_module.EvolutionProposalInput(
+                        name="Workflow Planner",
+                        description="Plan and prioritize work",
+                        required_capabilities=["plan_workflows"],
+                    )
+                )["proposal"]
+                self.assertEqual(proposed["status"], "proposed")
+                with main_module.db() as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM coding_jobs").fetchone()[0], 0)
+                approved = main_module.approve_evolution_proposal(proposed["proposal_id"])
+                self.assertEqual(approved["status"], "approved")
+                self.assertTrue(approved["coding_job_id"].startswith("code_"))
+                with main_module.db() as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM coding_jobs").fetchone()[0], 1)
+            finally:
+                main_module.DB_PATH = previous_path
+
     def test_omnia_provider_registration_requires_explicit_allowlist(self):
         from brilla_ai_agent.omnia.core import OmniaCore
         core = OmniaCore(db_path=":memory:", creator_id="creator-test")
