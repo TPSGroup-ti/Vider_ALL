@@ -317,9 +317,10 @@ app.mount("/omnia", omnia_app, name="brilla-omnia")
 
 
 # Self-evolving capability planner. Proposals are inert until explicitly approved.
-from brilla_ai_agent.self_evolving import (
-    assess_capabilities, create_system_blueprint, normalize_inventory,
-)
+try:
+    from .self_evolving import assess_capabilities, create_system_blueprint, normalize_inventory
+except ImportError:  # Docker image may run main.py as a top-level module
+    from self_evolving import assess_capabilities, create_system_blueprint, normalize_inventory
 
 class EvolutionSystemInput(BaseModel):
     name: str = Field(min_length=1, max_length=120)
