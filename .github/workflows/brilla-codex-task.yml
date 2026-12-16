@@ -53,7 +53,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          git add -N .
+          git add -N -- . ':!codex-result.md' ':!codex.patch'
           git diff --binary HEAD > codex.patch
           if [ ! -s codex.patch ]; then
             printf "No workspace changes were produced.\n" > codex.patch
