@@ -91,3 +91,37 @@ The worker makes outbound HTTPS requests to Brilla, polls for tasks, runs Aider 
 - Keep `AGENT_API_KEY` private. Anyone who can submit coding jobs with this key can ask the local worker to modify files in its configured worktree.
 - Keep the worker on a dedicated development branch and do not expose Ollama port 11434 publicly.
 - No paid model API is used by the local worker; local hardware, electricity, disk and bandwidth are still required.
+
+
+## Always-On platform registry and repository discovery
+
+Set the Railway service Root Directory to `/brilla_ai_agent`, attach a persistent volume at `/app/data`, and keep a single API replica while using SQLite. The included `railway.toml` configures an HTTP health check and restart-on-exit policy; the Docker image also has a container health check. These improve recovery but cannot guarantee zero downtime or protect against provider, region, account, or storage outages.
+
+New authenticated endpoints:
+
+- `POST /agent/platform/discovery/report` — store a repository discovery snapshot and register discovered components.
+- `GET /agent/platform/discovery/latest` — retrieve the latest snapshot.
+- `POST /agent/platform/heartbeat` — report a service heartbeat.
+- `GET /agent/platform/status` — inspect registered systems, proposals, and service freshness.
+- `GET /agent/platform/export` — export the system catalog and proposals as JSON for reuse or migration.
+
+Run a safe static scan from a clean clone (it parses tracked Python source without importing or executing scanned modules):
+
+```bash
+pip install -r brilla_ai_agent/requirements.txt
+export BRILLA_AGENT_URL="https://your-brilla-api"
+export BRILLA_AGENT_API_KEY="your-server-api-key"
+export BRILLA_WORKSPACE="$PWD"
+python scripts/brilla-discover-systems.py
+```
+
+On Windows PowerShell, set the same three environment variables with `$env:NAME="value"` before running the script. The scanner sends source-derived component names, route paths, and capability labels; it does not upload source file contents.
+
+### Availability and durability boundaries
+
+- A persistent Railway volume is required at `/app/data`; without it SQLite data can be lost on replacement/redeploy.
+- SQLite is a single-writer, single-replica design. Do not scale this service horizontally until its storage layer is migrated to managed PostgreSQL and tested.
+- Configure provider-level backups for the persistent volume and periodically export the platform catalog. Catalog export is not a full database backup and does not include coding-job results or memories.
+- Railway restart and health checks provide recovery, not a 100% uptime SLA. Multi-region failover, database backups, alerting, and a second independently deployed API are separate operational work.
+- The local Ollama/Aider coding worker is optional and may be offline; the API, catalog, and stored proposals remain available while the hosted API and its storage are healthy.
+- All API keys remain server-side. Never expose `AGENT_API_KEY` to browser code.

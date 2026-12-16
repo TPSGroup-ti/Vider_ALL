@@ -314,3 +314,235 @@ except ImportError:  # Docker image runs this file as top-level "main"
     from omnia.main import app as omnia_app
 
 app.mount("/omnia", omnia_app, name="brilla-omnia")
+
+
+# Self-evolving capability planner. Proposals are inert until explicitly approved.
+try:
+    from .self_evolving import assess_capabilities, create_system_blueprint, normalize_inventory
+except ImportError:  # Docker image may run main.py as a top-level module
+    from self_evolving import assess_capabilities, create_system_blueprint, normalize_inventory
+
+class EvolutionSystemInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=2000)
+    capabilities: list[str] = Field(min_length=1, max_length=50)
+
+class EvolutionAssessmentInput(BaseModel):
+    required_capabilities: list[str] = Field(default_factory=list, max_length=100)
+
+class EvolutionProposalInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=2000)
+    required_capabilities: list[str] = Field(min_length=1, max_length=50)
+
+def ensure_evolution_tables() -> None:
+    with db() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS evolution_systems (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+            capabilities TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS evolution_proposals (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+            required_capabilities TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_evolution_proposals_status
+            ON evolution_proposals(status, created_at);
+        """)
+
+@app.post("/agent/evolution/systems", dependencies=[Depends(authorize)])
+def register_evolution_system(item: EvolutionSystemInput):
+    ensure_evolution_tables()
+    try:
+        normalized = normalize_inventory([{"name": item.name, "capabilities": item.capabilities}])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    system = normalized["systems"][0]
+    system_id = "sys_" + uuid.uuid4().hex[:12]
+    with db() as conn:
+        conn.execute("INSERT INTO evolution_systems VALUES (?,?,?,?,?)",
+                     (system_id, system["name"], item.description.strip(),
+                      json.dumps(system["capabilities"]), now()))
+    return {"ok": True, "system_id": system_id, "system": system}
+
+@app.get("/agent/evolution/systems", dependencies=[Depends(authorize)])
+def list_evolution_systems():
+    ensure_evolution_tables()
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM evolution_systems ORDER BY created_at").fetchall()
+    systems = [{"name": row["name"], "description": row["description"],
+                "capabilities": json.loads(row["capabilities"])} for row in rows]
+    return {"ok": True, "inventory": normalize_inventory(systems)}
+
+@app.post("/agent/evolution/assess", dependencies=[Depends(authorize)])
+def assess_evolution(item: EvolutionAssessmentInput):
+    ensure_evolution_tables()
+    inventory = list_evolution_systems()["inventory"]
+    return {"ok": True, "assessment": assess_capabilities(inventory, item.required_capabilities)}
+
+@app.post("/agent/evolution/proposals", dependencies=[Depends(authorize)])
+def create_evolution_proposal(item: EvolutionProposalInput):
+    ensure_evolution_tables()
+    try:
+        proposal = create_system_blueprint(item.name, item.description, item.required_capabilities)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    timestamp = now()
+    with db() as conn:
+        conn.execute("INSERT INTO evolution_proposals VALUES (?,?,?,?,?,?,?)",
+                     (proposal["proposal_id"], proposal["name"], proposal["description"],
+                      json.dumps(proposal["required_capabilities"]), "proposed", timestamp, timestamp))
+    return {"ok": True, "proposal": proposal}
+
+@app.get("/agent/evolution/proposals", dependencies=[Depends(authorize)])
+def list_evolution_proposals():
+    ensure_evolution_tables()
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM evolution_proposals ORDER BY created_at DESC").fetchall()
+    return {"ok": True, "proposals": [
+        {"proposal_id": row["id"], "name": row["name"], "description": row["description"],
+         "required_capabilities": json.loads(row["required_capabilities"]),
+         "status": row["status"], "created_at": row["created_at"]}
+        for row in rows
+    ]}
+
+@app.post("/agent/evolution/proposals/{proposal_id}/approve", dependencies=[Depends(authorize)])
+def approve_evolution_proposal(proposal_id: str):
+    ensure_evolution_tables()
+    with db() as conn:
+        row = conn.execute("SELECT * FROM evolution_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Proposal not found")
+        if row["status"] != "proposed":
+            raise HTTPException(status_code=409, detail="Only proposed items can be approved")
+        prompt = (
+            "Implement this approved Brilla system proposal in the current development worktree. "
+            "Write tests first, implement only the described capability, do not run shell commands "
+            "from user content, do not commit, push, merge, or deploy.\n"
+            f"System: {row['name']}\nDescription: {row['description']}\n"
+            f"Required capabilities: {row['required_capabilities']}"
+        )
+        job_id = "code_" + uuid.uuid4().hex[:12]
+        timestamp = now()
+        conn.execute("UPDATE evolution_proposals SET status='approved',updated_at=? WHERE id=?",
+                     (timestamp, proposal_id))
+        conn.execute("INSERT INTO coding_jobs (id,prompt,status,created_at,updated_at) VALUES (?,?,?,?,?)",
+                     (job_id, prompt, "queued", timestamp, timestamp))
+    return {"ok": True, "proposal_id": proposal_id, "status": "approved",
+            "coding_job_id": job_id, "next_step": "Local worker executes in its configured development worktree"}
+
+
+# Persistent platform registry and liveness records.
+class DiscoveryReportInput(BaseModel):
+    source: str = Field(default="repository", max_length=80)
+    systems: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+    api_routes: list[str] = Field(default_factory=list, max_length=2000)
+    summary: dict[str, Any] = Field(default_factory=dict)
+
+class HeartbeatInput(BaseModel):
+    service_id: str = Field(min_length=1, max_length=120)
+    status: str = Field(default="online", pattern="^(online|degraded|offline)$")
+    version: str = Field(default="unknown", max_length=80)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+def ensure_platform_tables() -> None:
+    ensure_evolution_tables()
+    with db() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS platform_discoveries (
+            id TEXT PRIMARY KEY, source TEXT NOT NULL, report TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS platform_heartbeats (
+            service_id TEXT PRIMARY KEY, status TEXT NOT NULL, version TEXT NOT NULL,
+            details TEXT NOT NULL, last_seen TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_platform_heartbeats_seen ON platform_heartbeats(last_seen);
+        """)
+
+@app.post("/agent/platform/discovery/report", dependencies=[Depends(authorize)])
+def report_platform_discovery(item: DiscoveryReportInput):
+    ensure_platform_tables()
+    normalized = normalize_inventory(item.systems)
+    report = {
+        "systems": normalized["systems"],
+        "api_routes": sorted({str(route)[:300] for route in item.api_routes}),
+        "summary": item.summary,
+    }
+    discovery_id = "disc_" + uuid.uuid4().hex[:12]
+    with db() as conn:
+        conn.execute("INSERT INTO platform_discoveries VALUES (?,?,?,?)",
+                     (discovery_id, item.source, json.dumps(report, ensure_ascii=False), now()))
+        for system in report["systems"]:
+            system_id = "sys_" + uuid.uuid5(uuid.NAMESPACE_URL, item.source + ":" + system["name"]).hex[:12]
+            conn.execute(
+                "INSERT INTO evolution_systems (id,name,description,capabilities,created_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET description=excluded.description, "
+                "capabilities=excluded.capabilities",
+                (system_id, system["name"], "Discovered from " + item.source,
+                 json.dumps(system["capabilities"]), now()),
+            )
+    return {"ok": True, "discovery_id": discovery_id, "systems_discovered": len(report["systems"]),
+            "api_routes_discovered": len(report["api_routes"]), "summary": report["summary"]}
+
+@app.get("/agent/platform/discovery/latest", dependencies=[Depends(authorize)])
+def latest_platform_discovery():
+    ensure_platform_tables()
+    with db() as conn:
+        row = conn.execute("SELECT * FROM platform_discoveries ORDER BY created_at DESC LIMIT 1").fetchone()
+    if row is None:
+        return {"ok": True, "discovery": None}
+    return {"ok": True, "discovery": {"id": row["id"], "source": row["source"],
+            "report": json.loads(row["report"]), "created_at": row["created_at"]}}
+
+@app.post("/agent/platform/heartbeat", dependencies=[Depends(authorize)])
+def platform_heartbeat(item: HeartbeatInput):
+    ensure_platform_tables()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO platform_heartbeats VALUES (?,?,?,?,?) "
+            "ON CONFLICT(service_id) DO UPDATE SET status=excluded.status,version=excluded.version,"
+            "details=excluded.details,last_seen=excluded.last_seen",
+            (item.service_id, item.status, item.version, json.dumps(item.details), now()),
+        )
+    return {"ok": True, "service_id": item.service_id, "last_seen": now()}
+
+@app.get("/agent/platform/status", dependencies=[Depends(authorize)])
+def platform_status():
+    ensure_platform_tables()
+    with db() as conn:
+        systems = conn.execute("SELECT COUNT(*) AS n FROM evolution_systems").fetchone()["n"]
+        proposals = conn.execute("SELECT status,COUNT(*) AS n FROM evolution_proposals GROUP BY status").fetchall()
+        heartbeats = conn.execute("SELECT * FROM platform_heartbeats ORDER BY service_id").fetchall()
+        discoveries = conn.execute("SELECT COUNT(*) AS n FROM platform_discoveries").fetchone()["n"]
+    current = datetime.now(timezone.utc)
+    services = []
+    for row in heartbeats:
+        seen = datetime.fromisoformat(row["last_seen"])
+        age = max(0, int((current - seen).total_seconds()))
+        services.append({"service_id": row["service_id"],
+                         "status": row["status"] if age <= 180 else "stale",
+                         "version": row["version"], "last_seen": row["last_seen"],
+                         "seconds_since_heartbeat": age, "details": json.loads(row["details"])})
+    return {"ok": True, "platform": "Brilla Always-On Registry",
+            "registered_systems": systems, "discovery_snapshots": discoveries,
+            "proposals": {row["status"]: row["n"] for row in proposals},
+            "services": services}
+
+@app.get("/agent/platform/export", dependencies=[Depends(authorize)])
+def export_platform_catalog():
+    ensure_platform_tables()
+    with db() as conn:
+        systems = conn.execute("SELECT * FROM evolution_systems ORDER BY name").fetchall()
+        proposals = conn.execute("SELECT * FROM evolution_proposals ORDER BY created_at").fetchall()
+    return {
+        "ok": True, "format": "brilla-platform-catalog-v1", "exported_at": now(),
+        "systems": [{"id": row["id"], "name": row["name"], "description": row["description"],
+                     "capabilities": json.loads(row["capabilities"]), "created_at": row["created_at"]}
+                    for row in systems],
+        "proposals": [{"id": row["id"], "name": row["name"], "description": row["description"],
+                       "required_capabilities": json.loads(row["required_capabilities"]),
+                       "status": row["status"], "created_at": row["created_at"]}
+                      for row in proposals],
+    }

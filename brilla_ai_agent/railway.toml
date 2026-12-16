@@ -1,0 +1,9 @@
+# Railway service configuration (set service Root Directory to /brilla_ai_agent).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/"
+healthcheckTimeout = 300
+restartPolicyType = "ALWAYS"

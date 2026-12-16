@@ -61,6 +61,77 @@ class IntegratedBrillaTests(unittest.TestCase):
             finally:
                 main_module.DB_PATH = previous_path
 
+    def test_self_evolving_routes_are_registered(self):
+        paths = {getattr(route, "path", None) for route in brilla_app.routes}
+        self.assertIn("/agent/evolution/systems", paths)
+        self.assertIn("/agent/evolution/assess", paths)
+        self.assertIn("/agent/evolution/proposals", paths)
+        self.assertIn("/agent/evolution/proposals/{proposal_id}/approve", paths)
+        self.assertIn("/agent/platform/discovery/report", paths)
+        self.assertIn("/agent/platform/heartbeat", paths)
+        self.assertIn("/agent/platform/status", paths)
+        self.assertIn("/agent/platform/export", paths)
+
+    def test_evolution_proposal_requires_approval_before_coding_job(self):
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_module.DB_PATH = str(Path(temp_dir) / "agent.db")
+            try:
+                main_module.initialize()
+                main_module.ensure_evolution_tables()
+                proposed = main_module.create_evolution_proposal(
+                    main_module.EvolutionProposalInput(
+                        name="Workflow Planner",
+                        description="Plan and prioritize work",
+                        required_capabilities=["plan_workflows"],
+                    )
+                )["proposal"]
+                self.assertEqual(proposed["status"], "proposed")
+                with main_module.db() as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM coding_jobs").fetchone()[0], 0)
+                approved = main_module.approve_evolution_proposal(proposed["proposal_id"])
+                self.assertEqual(approved["status"], "approved")
+                self.assertTrue(approved["coding_job_id"].startswith("code_"))
+                with main_module.db() as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM coding_jobs").fetchone()[0], 1)
+            finally:
+                main_module.DB_PATH = previous_path
+
+    def test_platform_discovery_heartbeat_and_export_are_persistent(self):
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_module.DB_PATH = str(Path(temp_dir) / "agent.db")
+            try:
+                main_module.initialize()
+                report = main_module.report_platform_discovery(
+                    main_module.DiscoveryReportInput(
+                        source="test-repo",
+                        systems=[{"name": "core", "capabilities": ["agent_runtime"]}],
+                        api_routes=["/agent/think"],
+                        summary={"python_files": 3},
+                    )
+                )
+                self.assertEqual(report["systems_discovered"], 1)
+                main_module.platform_heartbeat(
+                    main_module.HeartbeatInput(service_id="api", version="test")
+                )
+                status = main_module.platform_status()
+                self.assertEqual(status["registered_systems"], 1)
+                self.assertEqual(status["services"][0]["status"], "online")
+                exported = main_module.export_platform_catalog()
+                self.assertEqual(exported["format"], "brilla-platform-catalog-v1")
+                self.assertEqual(exported["systems"][0]["name"], "core")
+            finally:
+                main_module.DB_PATH = previous_path
+
     def test_omnia_provider_registration_requires_explicit_allowlist(self):
         from brilla_ai_agent.omnia.core import OmniaCore
         core = OmniaCore(db_path=":memory:", creator_id="creator-test")
