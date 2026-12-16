@@ -77,7 +77,7 @@ All routes use the existing `X-API-Key` authentication (`AGENT_API_KEY`):
    ```powershell
    $env:BRILLA_AGENT_URL = "https://YOUR-BRILLA-SERVICE"
    $env:BRILLA_AGENT_API_KEY = "YOUR_AGENT_API_KEY"
-   $env:BRILLA_WORKSPACE = "C:\\path\\to\\Vider_ALL"
+   $env:BRILLA_WORKSPACE = "C:\path\to\Vider_ALL"
    $env:BRILLA_CODE_MODEL = "qwen2.5-coder:3b"
    ```
 5. Start the worker from the repository root:
