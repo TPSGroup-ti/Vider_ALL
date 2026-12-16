@@ -60,6 +60,11 @@ def initialize() -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
         CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+        CREATE TABLE IF NOT EXISTS coding_jobs (
+            id TEXT PRIMARY KEY, prompt TEXT NOT NULL, status TEXT NOT NULL,
+            result TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_coding_jobs_status ON coding_jobs(status, created_at);
         """)
 
 
@@ -86,6 +91,16 @@ class ThinkInput(BaseModel):
 class ExecuteInput(BaseModel):
     task_id: str
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class CodingJobInput(BaseModel):
+    prompt: str = Field(min_length=1, max_length=10000)
+
+
+class CodingJobResultInput(BaseModel):
+    status: str
+    result: str = Field(default="", max_length=12000)
+    error: str = Field(default="", max_length=2000)
 
 
 def validate_tool_url(raw: str) -> str:
@@ -230,6 +245,66 @@ def get_task(task_id: str):
         result["result"] = json.loads(result["result"])
     result["payload"] = json.loads(result["payload"])
     return {"ok": True, "task": result}
+
+
+
+@app.post("/agent/coding/jobs", dependencies=[Depends(authorize)])
+def create_coding_job(item: CodingJobInput):
+    """Queue a coding task for the authenticated local worker to execute."""
+    prompt = item.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=422, detail="Prompt must not be blank")
+    job_id = "code_" + uuid.uuid4().hex[:12]
+    timestamp = now()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO coding_jobs (id,prompt,status,created_at,updated_at) VALUES (?,?,?,?,?)",
+            (job_id, prompt, "queued", timestamp, timestamp),
+        )
+    return {"ok": True, "job_id": job_id, "status": "queued"}
+
+
+@app.get("/agent/coding/jobs/next", dependencies=[Depends(authorize)])
+def claim_coding_job():
+    """Atomically claim one queued job; return an empty job when the queue is idle."""
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT id,prompt FROM coding_jobs WHERE status='queued' ORDER BY created_at,id LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return {"ok": True, "job": None}
+        conn.execute(
+            "UPDATE coding_jobs SET status='running',updated_at=? WHERE id=? AND status='queued'",
+            (now(), row["id"]),
+        )
+    return {"ok": True, "job": {"job_id": row["id"], "prompt": row["prompt"]}}
+
+
+@app.post("/agent/coding/jobs/{job_id}/result", dependencies=[Depends(authorize)])
+def finish_coding_job(job_id: str, item: CodingJobResultInput):
+    if item.status not in {"succeeded", "failed"}:
+        raise HTTPException(status_code=422, detail="Status must be succeeded or failed")
+    with db() as conn:
+        row = conn.execute("SELECT status FROM coding_jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Coding job not found")
+        if row["status"] != "running":
+            raise HTTPException(status_code=409, detail="Coding job is not running")
+        conn.execute(
+            "UPDATE coding_jobs SET status=?,result=?,error=?,updated_at=? WHERE id=?",
+            (item.status, item.result, item.error, now(), job_id),
+        )
+    return {"ok": True, "job_id": job_id, "status": item.status}
+
+
+@app.get("/agent/coding/jobs/{job_id}", dependencies=[Depends(authorize)])
+def get_coding_job(job_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM coding_jobs WHERE id=?", (job_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Coding job not found")
+    return {"ok": True, "job": dict(row)}
 
 
 # Integrated BRILLA OMNIA module. Existing /agent routes and storage remain unchanged.
