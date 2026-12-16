@@ -2,7 +2,7 @@ name: Brilla integrated service tests
 
 on:
   push:
-    branches: [feature/brilla-integrated]
+    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
 
