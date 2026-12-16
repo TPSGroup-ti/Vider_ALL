@@ -447,6 +447,7 @@ class HeartbeatInput(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 def ensure_platform_tables() -> None:
+    ensure_evolution_tables()
     with db() as conn:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS platform_discoveries (
