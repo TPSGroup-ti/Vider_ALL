@@ -26,6 +26,40 @@ class IntegratedBrillaTests(unittest.TestCase):
         paths = {getattr(route, "path", None) for route in brilla_app.routes}
         self.assertIn("/agent/think", paths)
         self.assertIn("/agent/execute", paths)
+        self.assertIn("/agent/coding/jobs", paths)
+        self.assertIn("/agent/coding/jobs/next", paths)
+        self.assertIn("/agent/coding/jobs/{job_id}/result", paths)
+        self.assertIn("/agent/coding/jobs/{job_id}", paths)
+
+
+    def test_local_coding_job_queue_lifecycle(self):
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_module.DB_PATH = str(Path(temp_dir) / "agent.db")
+            try:
+                main_module.initialize()
+                queued = main_module.create_coding_job(
+                    main_module.CodingJobInput(prompt="Add a safe unit test")
+                )
+                self.assertEqual(queued["status"], "queued")
+                claimed = main_module.claim_coding_job()
+                self.assertEqual(claimed["job"]["job_id"], queued["job_id"])
+                self.assertEqual(main_module.claim_coding_job()["job"], None)
+                completed = main_module.finish_coding_job(
+                    queued["job_id"],
+                    main_module.CodingJobResultInput(
+                        status="succeeded", result="Tests added"
+                    ),
+                )
+                self.assertEqual(completed["status"], "succeeded")
+                stored = main_module.get_coding_job(queued["job_id"])
+                self.assertEqual(stored["job"]["result"], "Tests added")
+            finally:
+                main_module.DB_PATH = previous_path
 
     def test_omnia_provider_registration_requires_explicit_allowlist(self):
         from brilla_ai_agent.omnia.core import OmniaCore
