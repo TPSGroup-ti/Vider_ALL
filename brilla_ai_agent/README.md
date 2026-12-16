@@ -52,3 +52,42 @@ Required additional environment variables:
 
 OMNIA routes require `X-OMNIA-KEY`; creator-only operations also require `X-CREATOR-ID`.
 The legacy Brilla Agent routes continue to require `X-API-Key`. Existing `AGENT_DB_PATH` data is not migrated or overwritten.
+
+
+## Free local Coding Agent bridge
+
+The local Ollama + Aider worker can now connect to this Brilla service without exposing the user's PC to inbound internet traffic.
+
+### Server-side API
+
+All routes use the existing `X-API-Key` authentication (`AGENT_API_KEY`):
+
+- `POST /agent/coding/jobs` with JSON `{"prompt":"..."}` queues a coding task.
+- `GET /agent/coding/jobs/next` atomically leases the next queued task to one worker.
+- `POST /agent/coding/jobs/{job_id}/result` accepts `{"status":"succeeded|failed","result":"...","error":"..."}`.
+- `GET /agent/coding/jobs/{job_id}` reads the task status and result.
+
+### Local worker setup (Windows PowerShell)
+
+1. Install Ollama and Python 3.10+; install the repository requirements and Aider:
+   `python -m pip install -r brilla_ai_agent/requirements.txt aider-chat`
+2. Download the model once: `ollama pull qwen2.5-coder:3b`.
+3. Create a dedicated Git worktree on a feature branch. It must be clean; the worker refuses `main`/`master` and dirty worktrees.
+4. Set the environment variables in PowerShell (use your real Brilla service URL and the same server-side `AGENT_API_KEY`):
+   ```powershell
+   $env:BRILLA_AGENT_URL = "https://YOUR-BRILLA-SERVICE"
+   $env:BRILLA_AGENT_API_KEY = "YOUR_AGENT_API_KEY"
+   $env:BRILLA_WORKSPACE = "C:\\path\\to\\Vider_ALL"
+   $env:BRILLA_CODE_MODEL = "qwen2.5-coder:3b"
+   ```
+5. Start the worker from the repository root:
+   `python scripts/brilla-coding-worker.py`
+
+The worker makes outbound HTTPS requests to Brilla, polls for tasks, runs Aider only inside the configured local repository, and posts a bounded text result. It does not run arbitrary shell commands from the server, commit, push, merge, or deploy. Review the resulting Git diff and run tests before merging.
+
+### Important boundaries
+
+- This bridge is opt-in and does not start a worker on Railway or on the user's computer automatically.
+- Keep `AGENT_API_KEY` private. Anyone who can submit coding jobs with this key can ask the local worker to modify files in its configured worktree.
+- Keep the worker on a dedicated development branch and do not expose Ollama port 11434 publicly.
+- No paid model API is used by the local worker; local hardware, electricity, disk and bandwidth are still required.
