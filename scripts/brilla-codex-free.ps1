@@ -24,14 +24,10 @@ if (-not (Get-Command aider -ErrorAction SilentlyContinue)) {
     if (-not $python) { throw "Python 3.10+ is required. Install it from https://www.python.org/downloads/." }
 
     Write-Host "Installing Aider (open-source coding agent)..."
-    if ($python.Name -eq "py.exe" -or $python.Name -eq "py") {
-        & py -m pip install --user aider-chat
-    } else {
-        & python -m pip install --user aider-chat
-    }
+    & $python.Source -m pip install --user aider-chat
     if ($LASTEXITCODE -ne 0) { throw "Aider installation failed." }
 
-    $userBase = (& python -c "import site; print(site.getuserbase())" 2>$null).Trim()
+    $userBase = (& $python.Source -c "import site; print(site.getuserbase())" 2>$null).Trim()
     if ($userBase) {
         $scriptsPath = Join-Path $userBase "Scripts"
         $env:PATH = "$scriptsPath;$env:PATH"
