@@ -26,6 +26,10 @@ class IntegratedBrillaTests(unittest.TestCase):
         paths = {getattr(route, "path", None) for route in brilla_app.routes}
         self.assertIn("/agent/think", paths)
         self.assertIn("/agent/execute", paths)
+        self.assertIn("/agent/coding/jobs", paths)
+        self.assertIn("/agent/coding/jobs/next", paths)
+        self.assertIn("/agent/coding/jobs/{job_id}/result", paths)
+        self.assertIn("/agent/coding/jobs/{job_id}", paths)
 
     def test_omnia_provider_registration_requires_explicit_allowlist(self):
         from brilla_ai_agent.omnia.core import OmniaCore
