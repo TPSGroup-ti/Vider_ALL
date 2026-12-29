@@ -93,6 +93,10 @@ class ExecuteInput(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class ApproveTaskInput(BaseModel):
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 class CodingJobInput(BaseModel):
     prompt: str = Field(min_length=1, max_length=10000)
 
@@ -195,6 +199,28 @@ def think(item: ThinkInput):
                       "planned" if selected else "needs_tool", "{}", now(), now()))
     return {"ok": True, "task_id": task_id, "selected_tool": dict(selected) if selected else None,
             "related_memory": related, "status": "planned" if selected else "needs_tool"}
+
+
+@app.post("/agent/tasks/{task_id}/approve", dependencies=[Depends(authorize)])
+def approve_task(task_id: str, item: ApproveTaskInput):
+    """Approve a planned tool task for the always-on worker; no shell execution is allowed."""
+    with db() as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task["status"] != "planned":
+            raise HTTPException(status_code=409, detail="Only planned tasks can be approved")
+        if not task["tool_id"]:
+            raise HTTPException(status_code=409, detail="No registered tool is selected")
+        tool = conn.execute("SELECT id FROM tools WHERE id=?", (task["tool_id"],)).fetchone()
+        if tool is None:
+            raise HTTPException(status_code=409, detail="Registered tool no longer exists")
+        conn.execute(
+            "UPDATE tasks SET status='approved',payload=?,updated_at=? WHERE id=? AND status='planned'",
+            (json.dumps(item.payload), now(), task_id),
+        )
+    return {"ok": True, "task_id": task_id, "status": "approved",
+            "execution": "queued_for_always_on_worker"}
 
 
 @app.post("/agent/execute", dependencies=[Depends(authorize)])
@@ -508,6 +534,37 @@ def platform_heartbeat(item: HeartbeatInput):
         )
     return {"ok": True, "service_id": item.service_id, "last_seen": now()}
 
+@app.get("/agent/runtime/status", dependencies=[Depends(authorize)])
+def runtime_status():
+    """Report worker liveness and counts of queued/approved/running tasks."""
+    with db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS runtime_heartbeats (
+            service_id TEXT PRIMARY KEY, status TEXT NOT NULL, version TEXT NOT NULL,
+            details TEXT NOT NULL, last_seen TEXT NOT NULL)""")
+        heartbeats = conn.execute("SELECT * FROM runtime_heartbeats ORDER BY service_id").fetchall()
+        task_rows = conn.execute("SELECT status,COUNT(*) AS count FROM tasks GROUP BY status").fetchall()
+    current = datetime.now(timezone.utc)
+    workers = []
+    for row in heartbeats:
+        age = max(0, int((current - datetime.fromisoformat(row["last_seen"])).total_seconds()))
+        workers.append({
+            "service_id": row["service_id"],
+            "status": row["status"] if age <= 90 else "stale",
+            "version": row["version"],
+            "last_seen": row["last_seen"],
+            "seconds_since_heartbeat": age,
+            "details": json.loads(row["details"]),
+        })
+    return {
+        "ok": True,
+        "runtime": "Brilla Always-On",
+        "worker_status": "online" if any(worker["status"] == "online" for worker in workers) else "offline",
+        "workers": workers,
+        "tasks": {row["status"]: row["count"] for row in task_rows},
+        "execution_policy": "owner-approved HTTPS tools only; no arbitrary shell execution",
+    }
+
+
 @app.get("/agent/platform/status", dependencies=[Depends(authorize)])
 def platform_status():
     ensure_platform_tables()
@@ -546,3 +603,13 @@ def export_platform_catalog():
                        "status": row["status"], "created_at": row["created_at"]}
                       for row in proposals],
     }
+
+
+# Cristal update service is exposed as a protected sub-application of Brilla.
+# Its own CRISTAL_UPDATE_API_KEY remains separate from Brilla's AGENT_API_KEY.
+try:
+    from ..cristal_update_api import app as cristal_update_app
+except ImportError:  # Docker image runs main.py as top-level "main"
+    from cristal_update_api import app as cristal_update_app
+
+app.mount("/cristal", cristal_update_app, name="brilla-cristal-update")

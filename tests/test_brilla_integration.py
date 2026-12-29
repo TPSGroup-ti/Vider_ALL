@@ -26,6 +26,7 @@ class IntegratedBrillaTests(unittest.TestCase):
         paths = {getattr(route, "path", None) for route in brilla_app.routes}
         self.assertIn("/agent/think", paths)
         self.assertIn("/agent/execute", paths)
+        self.assertIn("/agent/tasks/{task_id}/approve", paths)
         self.assertIn("/agent/coding/jobs", paths)
         self.assertIn("/agent/coding/jobs/next", paths)
         self.assertIn("/agent/coding/jobs/{job_id}/result", paths)
@@ -61,6 +62,61 @@ class IntegratedBrillaTests(unittest.TestCase):
             finally:
                 main_module.DB_PATH = previous_path
 
+    def test_tool_task_requires_owner_approval_before_worker_execution(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_module.DB_PATH = str(Path(temp_dir) / "agent.db")
+            try:
+                main_module.initialize()
+                timestamp = main_module.now()
+                with main_module.db() as connection:
+                    connection.execute(
+                        "INSERT INTO tools VALUES (?,?,?,?,?)",
+                        ("tool-approved", "safe-tool", "https://example.com/run", "", timestamp),
+                    )
+                    connection.execute(
+                        "INSERT INTO tasks (id,prompt,tool_id,status,payload,created_at,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?)",
+                        ("task-approved", "run approved work", "tool-approved", "planned", "{}", timestamp, timestamp),
+                    )
+                result = main_module.approve_task(
+                    "task-approved", main_module.ApproveTaskInput(payload={"mode": "safe"})
+                )
+                self.assertEqual(result["status"], "approved")
+                with main_module.db() as connection:
+                    row = connection.execute(
+                        "SELECT status,payload FROM tasks WHERE id=?", ("task-approved",)
+                    ).fetchone()
+                self.assertEqual(row["status"], "approved")
+                self.assertEqual(json.loads(row["payload"]), {"mode": "safe"})
+            finally:
+                main_module.DB_PATH = previous_path
+
+    def test_runtime_status_reports_worker_heartbeat_and_task_queue(self):
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+        from brilla_runtime_worker import BrillaRuntimeWorker
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database = Path(temp_dir) / "agent.db"
+            main_module.DB_PATH = str(database)
+            try:
+                main_module.initialize()
+                self.assertEqual(main_module.runtime_status()["worker_status"], "offline")
+                BrillaRuntimeWorker(database_path=database).record_heartbeat()
+                status = main_module.runtime_status()
+                self.assertEqual(status["worker_status"], "online")
+                self.assertEqual(status["workers"][0]["service_id"], "brilla-runtime-worker")
+            finally:
+                main_module.DB_PATH = previous_path
+
     def test_self_evolving_routes_are_registered(self):
         paths = {getattr(route, "path", None) for route in brilla_app.routes}
         self.assertIn("/agent/evolution/systems", paths)
@@ -70,6 +126,7 @@ class IntegratedBrillaTests(unittest.TestCase):
         self.assertIn("/agent/platform/discovery/report", paths)
         self.assertIn("/agent/platform/heartbeat", paths)
         self.assertIn("/agent/platform/status", paths)
+        self.assertIn("/agent/runtime/status", paths)
         self.assertIn("/agent/platform/export", paths)
 
     def test_evolution_proposal_requires_approval_before_coding_job(self):
