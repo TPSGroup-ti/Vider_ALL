@@ -1,7 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from brilla_runtime_worker import BrillaRuntimeWorker
@@ -52,7 +52,8 @@ class BrillaRuntimeWorkerTests(unittest.TestCase):
             sender = Mock(return_value=response)
             worker = BrillaRuntimeWorker(database_path=database)
 
-            result = worker.process_next_task(request_sender=sender)
+            with patch("brilla_runtime_worker.socket.getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 443))]):
+                result = worker.process_next_task(request_sender=sender)
 
             self.assertEqual(result["task_id"], "task-approved")
             self.assertEqual(result["status"], "succeeded")
