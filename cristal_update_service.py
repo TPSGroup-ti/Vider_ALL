@@ -136,6 +136,7 @@ class CristalUpdateService:
             "approval_required_before_changes": True,
             "scope": "current_api_host_only",
         }
+        self._last_preparation = plan
         self._append_chain("update_plan_prepared", plan)
         return plan
 
