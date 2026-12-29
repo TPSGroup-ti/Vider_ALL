@@ -52,7 +52,7 @@ class BrillaRuntimeWorker:
         host = parsed.hostname.lower().rstrip(".")
         allowed = {item.strip().lower() for item in os.getenv("AGENT_ALLOWED_TOOL_HOSTS", "").split(",") if item.strip()}
         if not allowed:
-            raise ValueError("AGENT_ALLOWED_TOOL_HOSTS must explicitly allow at least one tool host")
+            raise ValueError("AGENT_ALLOWED_TOOL_HOSTS allowlist must explicitly include at least one tool host")
         if host not in allowed:
             raise ValueError("Tool host is not in AGENT_ALLOWED_TOOL_HOSTS")
         try:
