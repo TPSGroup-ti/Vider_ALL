@@ -26,6 +26,7 @@ class IntegratedBrillaTests(unittest.TestCase):
         paths = {getattr(route, "path", None) for route in brilla_app.routes}
         self.assertIn("/agent/think", paths)
         self.assertIn("/agent/execute", paths)
+        self.assertIn("/agent/tasks/{task_id}/approve", paths)
         self.assertIn("/agent/coding/jobs", paths)
         self.assertIn("/agent/coding/jobs/next", paths)
         self.assertIn("/agent/coding/jobs/{job_id}/result", paths)
@@ -58,6 +59,41 @@ class IntegratedBrillaTests(unittest.TestCase):
                 self.assertEqual(completed["status"], "succeeded")
                 stored = main_module.get_coding_job(queued["job_id"])
                 self.assertEqual(stored["job"]["result"], "Tests added")
+            finally:
+                main_module.DB_PATH = previous_path
+
+    def test_tool_task_requires_owner_approval_before_worker_execution(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_module.DB_PATH = str(Path(temp_dir) / "agent.db")
+            try:
+                main_module.initialize()
+                timestamp = main_module.now()
+                with main_module.db() as connection:
+                    connection.execute(
+                        "INSERT INTO tools VALUES (?,?,?,?,?)",
+                        ("tool-approved", "safe-tool", "https://example.com/run", "", timestamp),
+                    )
+                    connection.execute(
+                        "INSERT INTO tasks (id,prompt,tool_id,status,payload,created_at,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?)",
+                        ("task-approved", "run approved work", "tool-approved", "planned", "{}", timestamp, timestamp),
+                    )
+                result = main_module.approve_task(
+                    "task-approved", main_module.ApproveTaskInput(payload={"mode": "safe"})
+                )
+                self.assertEqual(result["status"], "approved")
+                with main_module.db() as connection:
+                    row = connection.execute(
+                        "SELECT status,payload FROM tasks WHERE id=?", ("task-approved",)
+                    ).fetchone()
+                self.assertEqual(row["status"], "approved")
+                self.assertEqual(json.loads(row["payload"]), {"mode": "safe"})
             finally:
                 main_module.DB_PATH = previous_path
 
