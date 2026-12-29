@@ -51,7 +51,9 @@ class BrillaRuntimeWorker:
             raise ValueError("Approved tool URL must be HTTPS without embedded credentials")
         host = parsed.hostname.lower().rstrip(".")
         allowed = {item.strip().lower() for item in os.getenv("AGENT_ALLOWED_TOOL_HOSTS", "").split(",") if item.strip()}
-        if allowed and host not in allowed:
+        if not allowed:
+            raise ValueError("AGENT_ALLOWED_TOOL_HOSTS must explicitly allow at least one tool host")
+        if host not in allowed:
             raise ValueError("Tool host is not in AGENT_ALLOWED_TOOL_HOSTS")
         try:
             addresses = {ipaddress.ip_address(host)}
