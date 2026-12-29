@@ -23,7 +23,7 @@ class PrepareRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=1000)
 
 
-def require_owner(x_cristal_owner_key: str | None = Header(default=None)) -> None:
+def require_owner(x_cristal_owner_key: str | None = Header(default=None, alias="X-Cristal-Owner-Key")) -> None:
     expected = os.getenv("CRISTAL_UPDATE_API_KEY")
     if not expected:
         raise HTTPException(status_code=503, detail="Owner authentication is not configured")
