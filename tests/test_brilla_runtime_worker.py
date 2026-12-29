@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 from brilla_runtime_worker import BrillaRuntimeWorker
@@ -27,6 +28,39 @@ class BrillaRuntimeWorkerTests(unittest.TestCase):
             with sqlite3.connect(database) as connection:
                 count = connection.execute("SELECT COUNT(*) FROM runtime_heartbeats").fetchone()[0]
             self.assertEqual(count, 1)
+
+    def test_worker_executes_only_owner_approved_tool_tasks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "agent.db"
+            with sqlite3.connect(database) as connection:
+                connection.executescript("""
+                    CREATE TABLE tools (id TEXT PRIMARY KEY, name TEXT, url TEXT,
+                        description TEXT, created_at TEXT);
+                    CREATE TABLE tasks (id TEXT PRIMARY KEY, prompt TEXT, tool_id TEXT,
+                        status TEXT, payload TEXT, result TEXT, error TEXT,
+                        created_at TEXT, updated_at TEXT);
+                    INSERT INTO tools VALUES ('tool-1','safe-tool','https://example.com/run','','now');
+                    INSERT INTO tasks VALUES ('task-pending','not approved','tool-1','planned','{}',NULL,NULL,'now','now');
+                    INSERT INTO tasks VALUES ('task-approved','approved','tool-1','approved','{"value":7}',NULL,NULL,'now','now');
+                """)
+
+            response = Mock()
+            response.ok = True
+            response.status_code = 200
+            response.text = '{"accepted":true}'
+            response.json.return_value = {"accepted": True}
+            sender = Mock(return_value=response)
+            worker = BrillaRuntimeWorker(database_path=database)
+
+            result = worker.process_next_task(request_sender=sender)
+
+            self.assertEqual(result["task_id"], "task-approved")
+            self.assertEqual(result["status"], "succeeded")
+            sender.assert_called_once()
+            with sqlite3.connect(database) as connection:
+                statuses = dict(connection.execute("SELECT id,status FROM tasks").fetchall())
+            self.assertEqual(statuses["task-approved"], "succeeded")
+            self.assertEqual(statuses["task-pending"], "planned")
 
     def test_worker_heartbeat_records_component_details(self):
         with tempfile.TemporaryDirectory() as directory:
