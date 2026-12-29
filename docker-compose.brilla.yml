@@ -33,6 +33,7 @@ services:
     environment:
       AGENT_DB_PATH: /app/data/agent.db
       BRILLA_RUNTIME_INTERVAL_SECONDS: "30"
+      AGENT_ALLOWED_TOOL_HOSTS: ${AGENT_ALLOWED_TOOL_HOSTS:?Set comma-separated approved HTTPS tool hostnames}
     volumes:
       - brilla_data:/app/data
     depends_on:
