@@ -97,6 +97,26 @@ class IntegratedBrillaTests(unittest.TestCase):
             finally:
                 main_module.DB_PATH = previous_path
 
+    def test_runtime_status_reports_worker_heartbeat_and_task_queue(self):
+        import tempfile
+        from pathlib import Path
+        from brilla_ai_agent import main as main_module
+        from brilla_runtime_worker import BrillaRuntimeWorker
+
+        previous_path = main_module.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database = Path(temp_dir) / "agent.db"
+            main_module.DB_PATH = str(database)
+            try:
+                main_module.initialize()
+                self.assertEqual(main_module.runtime_status()["worker_status"], "offline")
+                BrillaRuntimeWorker(database_path=database).record_heartbeat()
+                status = main_module.runtime_status()
+                self.assertEqual(status["worker_status"], "online")
+                self.assertEqual(status["workers"][0]["service_id"], "brilla-runtime-worker")
+            finally:
+                main_module.DB_PATH = previous_path
+
     def test_self_evolving_routes_are_registered(self):
         paths = {getattr(route, "path", None) for route in brilla_app.routes}
         self.assertIn("/agent/evolution/systems", paths)
@@ -106,6 +126,7 @@ class IntegratedBrillaTests(unittest.TestCase):
         self.assertIn("/agent/platform/discovery/report", paths)
         self.assertIn("/agent/platform/heartbeat", paths)
         self.assertIn("/agent/platform/status", paths)
+        self.assertIn("/agent/runtime/status", paths)
         self.assertIn("/agent/platform/export", paths)
 
     def test_evolution_proposal_requires_approval_before_coding_job(self):
