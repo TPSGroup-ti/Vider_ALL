@@ -17,6 +17,8 @@ class MotionRuntimeTests(unittest.TestCase):
         self.conn.row_factory = sqlite3.Row
         initialize_motion_tables(self.conn)
         self.agent = create_agent(self.conn, "Planner", "Plan bounded work", "2026-12-29T00:00:00+00:00")
+        from brilla_ai_agent.motion_runtime import set_agent_goal
+        set_agent_goal(self.conn, self.agent["id"], "Deliver a reviewed next step", "2026-12-29T00:00:00+00:00")
 
     def tearDown(self):
         self.conn.close()
