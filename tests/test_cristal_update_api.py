@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
 
@@ -38,8 +39,8 @@ class CristalUpdateServiceTests(unittest.TestCase):
     def test_api_requires_owner_key_for_inventory_and_prepare(self):
         client = TestClient(app)
         self.assertEqual(client.post("/update/check-hardware").status_code, 401)
-        os.environ["CRISTAL_UPDATE_API_KEY"] = "test-owner-key"
-        response = client.post("/update/check-hardware", headers={"X-Cristal-Owner-Key": "test-owner-key"})
+        with patch.dict(os.environ, {"CRISTAL_UPDATE_API_KEY": "test-owner-key"}):
+            response = client.post("/update/check-hardware", headers={"X-Cristal-Owner-Key": "test-owner-key"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["source"], "current_api_host")
 
