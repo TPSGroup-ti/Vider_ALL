@@ -8,11 +8,11 @@ services:
     environment:
       PORT: "8000"
       AGENT_API_KEY: ${AGENT_API_KEY:?Set AGENT_API_KEY in the environment}
-      AGENT_DB_PATH: /app/data/agent.db
+      AGENT_DB_PATH: /app/data/agent.db\n      CRISTAL_CHAIN_PATH: /app/cristal_chain/update_audit.jsonl\n      CRISTAL_UPDATE_API_KEY: ${CRISTAL_UPDATE_API_KEY:?Set CRISTAL_UPDATE_API_KEY in the environment}
     ports:
       - "8000:8000"
     volumes:
-      - brilla_data:/app/data
+      - brilla_data:/app/data\n      - cristal_data:/app/cristal_chain
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
       interval: 30s
