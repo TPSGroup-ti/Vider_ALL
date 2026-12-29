@@ -21,6 +21,7 @@ def initialize_motion_tables(conn: sqlite3.Connection) -> None:
         name TEXT NOT NULL,
         purpose TEXT NOT NULL,
         goal TEXT NOT NULL DEFAULT '',
+        tool_id TEXT,
         status TEXT NOT NULL DEFAULT 'stopped',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -50,23 +51,46 @@ def initialize_motion_tables(conn: sqlite3.Connection) -> None:
         FOREIGN KEY(agent_id) REFERENCES motion_agents(id)
     );
     """)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(motion_agents)").fetchall()}
+    if "tool_id" not in columns:
+        conn.execute("ALTER TABLE motion_agents ADD COLUMN tool_id TEXT")
     conn.commit()
 
 
-def create_agent(conn: sqlite3.Connection, name: str, purpose: str, timestamp: str) -> dict[str, Any]:
+def create_agent(conn: sqlite3.Connection, name: str, purpose: str, timestamp: str, tool_id: str | None = None) -> dict[str, Any]:
     name = name.strip()
     purpose = purpose.strip()
     if not name or len(name) > 120:
         raise ValueError("agent name must contain 1-120 characters")
     if not purpose or len(purpose) > 2000:
         raise ValueError("agent purpose must contain 1-2000 characters")
+    if tool_id:
+        if not _registered_tool_exists(conn, tool_id):
+            raise ValueError("Registered tool not found")
     agent_id = "mot_" + uuid.uuid4().hex[:12]
     conn.execute(
-        "INSERT INTO motion_agents (id,name,purpose,goal,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
-        (agent_id, name, purpose, "", "stopped", timestamp, timestamp),
+        "INSERT INTO motion_agents (id,name,purpose,goal,tool_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        (agent_id, name, purpose, "", tool_id, "stopped", timestamp, timestamp),
     )
     conn.commit()
-    return {"id": agent_id, "name": name, "purpose": purpose, "goal": "", "status": "stopped"}
+    return {"id": agent_id, "name": name, "purpose": purpose, "goal": "", "tool_id": tool_id, "status": "stopped"}
+
+
+def _registered_tool_exists(conn: sqlite3.Connection, tool_id: str) -> bool:
+    try:
+        return conn.execute("SELECT 1 FROM tools WHERE id=?", (tool_id,)).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+
+
+def assign_agent_tool(conn: sqlite3.Connection, agent_id: str, tool_id: str, timestamp: str) -> dict[str, Any]:
+    if not _registered_tool_exists(conn, tool_id):
+        raise LookupError("Registered tool not found")
+    cursor = conn.execute("UPDATE motion_agents SET tool_id=?,updated_at=? WHERE id=?", (tool_id, timestamp, agent_id))
+    conn.commit()
+    if cursor.rowcount == 0:
+        raise LookupError("Agent not found")
+    return {"agent_id": agent_id, "tool_id": tool_id}
 
 
 def set_agent_goal(conn: sqlite3.Connection, agent_id: str, goal: str, timestamp: str) -> dict[str, Any]:
@@ -129,9 +153,19 @@ def claim_next_action(conn: sqlite3.Connection, timestamp: str) -> dict[str, Any
         conn.rollback()
         raise ValueError("Action was claimed by another worker")
     conn.commit()
+    agent = conn.execute("SELECT a.id,a.name,a.purpose,a.tool_id,t.name AS tool_name,t.url AS tool_url "
+                         "FROM motion_agents a LEFT JOIN tools t ON t.id=a.tool_id WHERE a.id=?",
+                         (row["agent_id"],)).fetchone()
+    if agent is None or not agent["tool_id"] or not agent["tool_url"]:
+        conn.execute("UPDATE motion_actions SET status='failed',error=?,updated_at=? WHERE id=?",
+                     ("No registered tool assigned to this agent", timestamp, row["id"]))
+        conn.commit()
+        raise ValueError("Approved action has no registered tool assigned to its agent")
     return {
-        "action_id": row["id"], "agent_id": row["agent_id"], "goal": row["goal"],
-        "proposal": row["proposal"], "status": "running",
+        "action_id": row["id"], "agent_id": row["agent_id"], "agent_name": agent["name"],
+        "agent_purpose": agent["purpose"], "tool_id": agent["tool_id"],
+        "tool_name": agent["tool_name"], "tool_url": agent["tool_url"],
+        "goal": row["goal"], "proposal": row["proposal"], "status": "running",
     }
 
 
@@ -156,6 +190,11 @@ def complete_action(
 class CreateMotionAgentInput(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     purpose: str = Field(min_length=1, max_length=2000)
+    tool_id: str | None = Field(default=None, max_length=100)
+
+
+class AssignMotionToolInput(BaseModel):
+    tool_id: str = Field(min_length=1, max_length=100)
 
 
 class MotionGoalInput(BaseModel):
@@ -189,10 +228,19 @@ def build_motion_router(
         ensure()
         try:
             with db_factory() as conn:
-                agent = create_agent(conn, item.name, item.purpose, clock())
+                agent = create_agent(conn, item.name, item.purpose, clock(), item.tool_id)
             return {"ok": True, "agent": agent}
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
+
+    @router.post("/agents/{agent_id}/tool", dependencies=[Depends(authorize)])
+    def assign_motion_tool(agent_id: str, item: AssignMotionToolInput):
+        ensure()
+        try:
+            with db_factory() as conn:
+                return {"ok": True, **assign_agent_tool(conn, agent_id, item.tool_id, clock())}
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @router.get("/agents", dependencies=[Depends(authorize)])
     def list_motion_agents():
