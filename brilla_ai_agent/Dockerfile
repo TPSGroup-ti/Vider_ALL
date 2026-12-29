@@ -4,6 +4,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
+COPY motion_runtime.py .
 COPY self_evolving.py .
 COPY discovery.py .
 COPY omnia ./omnia

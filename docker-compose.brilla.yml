@@ -20,5 +20,19 @@ services:
       retries: 3
       start_period: 20s
 
+  motion-worker:
+    build:
+      context: ./brilla_ai_agent
+      dockerfile: motion-worker.Dockerfile
+    image: brilla-motion-worker:latest
+    restart: unless-stopped
+    depends_on:
+      brilla-coding-api:
+        condition: service_healthy
+    environment:
+      BRILLA_API_URL: http://brilla-coding-api:8000
+      AGENT_API_KEY: ${AGENT_API_KEY:?Set AGENT_API_KEY in the environment}
+      MOTION_POLL_SECONDS: "5"
+
 volumes:
   brilla_data:
