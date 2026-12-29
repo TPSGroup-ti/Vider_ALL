@@ -52,8 +52,9 @@ class BrillaRuntimeWorkerTests(unittest.TestCase):
             sender = Mock(return_value=response)
             worker = BrillaRuntimeWorker(database_path=database)
 
-            with patch("brilla_runtime_worker.socket.getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 443))]):
-                result = worker.process_next_task(request_sender=sender)
+            with patch.dict("os.environ", {"AGENT_ALLOWED_TOOL_HOSTS": "example.com"}):
+                with patch("brilla_runtime_worker.socket.getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 443))]):
+                    result = worker.process_next_task(request_sender=sender)
 
             self.assertEqual(result["task_id"], "task-approved")
             self.assertEqual(result["status"], "succeeded")
@@ -62,6 +63,27 @@ class BrillaRuntimeWorkerTests(unittest.TestCase):
                 statuses = dict(connection.execute("SELECT id,status FROM tasks").fetchall())
             self.assertEqual(statuses["task-approved"], "succeeded")
             self.assertEqual(statuses["task-pending"], "planned")
+
+    def test_worker_rejects_tool_execution_without_explicit_host_allowlist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "agent.db"
+            with sqlite3.connect(database) as connection:
+                connection.executescript("""
+                    CREATE TABLE tools (id TEXT PRIMARY KEY, name TEXT, url TEXT,
+                        description TEXT, created_at TEXT);
+                    CREATE TABLE tasks (id TEXT PRIMARY KEY, prompt TEXT, tool_id TEXT,
+                        status TEXT, payload TEXT, result TEXT, error TEXT,
+                        created_at TEXT, updated_at TEXT);
+                    INSERT INTO tools VALUES ('tool-1','safe-tool','https://example.com/run','','now');
+                    INSERT INTO tasks VALUES ('task-approved','approved','tool-1','approved','{}',NULL,NULL,'now','now');
+                """)
+            sender = Mock()
+            worker = BrillaRuntimeWorker(database_path=database)
+            with patch.dict("os.environ", {"AGENT_ALLOWED_TOOL_HOSTS": ""}):
+                result = worker.process_next_task(request_sender=sender)
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("allowlist", result["error"].lower())
+            sender.assert_not_called()
 
     def test_worker_heartbeat_records_component_details(self):
         with tempfile.TemporaryDirectory() as directory:
