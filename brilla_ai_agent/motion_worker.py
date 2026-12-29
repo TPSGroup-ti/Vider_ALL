@@ -21,8 +21,8 @@ MAX_RESULT_CHARS = 12000
 
 
 def _headers() -> dict[str, str]:
-    if not API_URL.startswith("https://"):
-        raise RuntimeError("BRILLA_API_URL must be an HTTPS URL")
+    if not (API_URL.startswith("https://") or API_URL.startswith("http://brilla-coding-api:")):
+        raise RuntimeError("BRILLA_API_URL must use HTTPS (or the private Docker Compose service URL)")
     if not API_KEY:
         raise RuntimeError("AGENT_API_KEY is required")
     return {"X-API-Key": API_KEY, "Content-Type": "application/json"}
