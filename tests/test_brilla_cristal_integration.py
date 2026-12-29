@@ -21,6 +21,9 @@ class BrillaCristalIntegrationTests(unittest.TestCase):
             self.assertEqual(response.json()["service"], "cristal-update")
 
     def test_cristal_operational_routes_keep_owner_authentication(self):
+        # Other test modules configure the same app module with their own test key.
+        # Set the integration key immediately before the request to avoid import-order coupling.
+        os.environ["CRISTAL_UPDATE_API_KEY"] = "test-cristal-owner-key"
         with TestClient(app) as client:
             denied = client.post("/cristal/update/check-hardware")
             self.assertEqual(denied.status_code, 401)
