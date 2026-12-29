@@ -1,18 +1,21 @@
 services:
   brilla-coding-api:
     build:
-      context: ./brilla_ai_agent
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: brilla_ai_agent/Dockerfile
     image: brilla-coding-api:latest
     restart: unless-stopped
     environment:
       PORT: "8000"
       AGENT_API_KEY: ${AGENT_API_KEY:?Set AGENT_API_KEY in the environment}
-      AGENT_DB_PATH: /app/data/agent.db\n      CRISTAL_CHAIN_PATH: /app/cristal_chain/update_audit.jsonl\n      CRISTAL_UPDATE_API_KEY: ${CRISTAL_UPDATE_API_KEY:?Set CRISTAL_UPDATE_API_KEY in the environment}
+      AGENT_DB_PATH: /app/data/agent.db
+      CRISTAL_CHAIN_PATH: /app/cristal_chain/update_audit.jsonl
+      CRISTAL_UPDATE_API_KEY: ${CRISTAL_UPDATE_API_KEY:?Set CRISTAL_UPDATE_API_KEY in the environment}
     ports:
       - "8000:8000"
     volumes:
-      - brilla_data:/app/data\n      - cristal_data:/app/cristal_chain
+      - brilla_data:/app/data
+      - cristal_data:/app/cristal_chain
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
       interval: 30s
@@ -20,5 +23,22 @@ services:
       retries: 3
       start_period: 20s
 
+  brilla-runtime-worker:
+    build:
+      context: .
+      dockerfile: brilla_ai_agent/Dockerfile
+    image: brilla-coding-api:latest
+    command: ["python", "brilla_runtime_worker.py"]
+    restart: unless-stopped
+    environment:
+      AGENT_DB_PATH: /app/data/agent.db
+      BRILLA_RUNTIME_INTERVAL_SECONDS: "30"
+    volumes:
+      - brilla_data:/app/data
+    depends_on:
+      brilla-coding-api:
+        condition: service_healthy
+
 volumes:
   brilla_data:
+  cristal_data:
