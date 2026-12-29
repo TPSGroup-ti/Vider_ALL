@@ -20,8 +20,8 @@ REQUEST_TIMEOUT = max(1, int(os.getenv("MOTION_REQUEST_TIMEOUT", "20")))
 MAX_RESULT_CHARS = 12000
 
 
-def _headers() -> dict[str, str]:
-    if not (API_URL.startswith("https://") or API_URL.startswith("http://brilla-coding-api:")):
+def _headers(api_url: str) -> dict[str, str]:
+    if not (api_url.startswith("https://") or api_url.startswith("http://brilla-coding-api:")):
         raise RuntimeError("BRILLA_API_URL must use HTTPS (or the private Docker Compose service URL)")
     if not API_KEY:
         raise RuntimeError("AGENT_API_KEY is required")
@@ -30,9 +30,10 @@ def _headers() -> dict[str, str]:
 
 def process_once(session: Any = requests) -> bool:
     """Claim and execute one approved action. Returns False when queue is idle."""
-    headers = _headers()
+    api_url = os.getenv("BRILLA_API_URL", "").rstrip("/")
+    headers = _headers(api_url)
     claim = session.get(
-        API_URL + "/agent/motion/actions/next",
+        api_url + "/agent/motion/actions/next",
         headers=headers,
         timeout=REQUEST_TIMEOUT,
     )
@@ -75,7 +76,7 @@ def process_once(session: Any = requests) -> bool:
             result_status, result_text, error_text = "failed", "", str(exc)[:2000]
 
     report = session.post(
-        API_URL + f"/agent/motion/actions/{action_id}/result",
+        api_url + f"/agent/motion/actions/{action_id}/result",
         json={"status": result_status, "result": result_text, "error": error_text},
         headers=headers,
         timeout=REQUEST_TIMEOUT,
