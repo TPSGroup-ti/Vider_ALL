@@ -9,6 +9,7 @@ COPY brilla_ai_agent/discovery.py ./discovery.py
 COPY brilla_ai_agent/omnia ./omnia
 COPY cristal_update_api.py ./cristal_update_api.py
 COPY cristal_update_service.py ./cristal_update_service.py
+COPY brilla_runtime_worker.py ./brilla_runtime_worker.py
 RUN useradd --create-home appuser && mkdir -p /app/data /app/cristal_chain && chown -R appuser:appuser /app
 USER appuser
 EXPOSE 8000
