@@ -534,6 +534,37 @@ def platform_heartbeat(item: HeartbeatInput):
         )
     return {"ok": True, "service_id": item.service_id, "last_seen": now()}
 
+@app.get("/agent/runtime/status", dependencies=[Depends(authorize)])
+def runtime_status():
+    """Report worker liveness and counts of queued/approved/running tasks."""
+    with db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS runtime_heartbeats (
+            service_id TEXT PRIMARY KEY, status TEXT NOT NULL, version TEXT NOT NULL,
+            details TEXT NOT NULL, last_seen TEXT NOT NULL)""")
+        heartbeats = conn.execute("SELECT * FROM runtime_heartbeats ORDER BY service_id").fetchall()
+        task_rows = conn.execute("SELECT status,COUNT(*) AS count FROM tasks GROUP BY status").fetchall()
+    current = datetime.now(timezone.utc)
+    workers = []
+    for row in heartbeats:
+        age = max(0, int((current - datetime.fromisoformat(row["last_seen"])).total_seconds()))
+        workers.append({
+            "service_id": row["service_id"],
+            "status": row["status"] if age <= 90 else "stale",
+            "version": row["version"],
+            "last_seen": row["last_seen"],
+            "seconds_since_heartbeat": age,
+            "details": json.loads(row["details"]),
+        })
+    return {
+        "ok": True,
+        "runtime": "Brilla Always-On",
+        "worker_status": "online" if any(worker["status"] == "online" for worker in workers) else "offline",
+        "workers": workers,
+        "tasks": {row["status"]: row["count"] for row in task_rows},
+        "execution_policy": "owner-approved HTTPS tools only; no arbitrary shell execution",
+    }
+
+
 @app.get("/agent/platform/status", dependencies=[Depends(authorize)])
 def platform_status():
     ensure_platform_tables()
