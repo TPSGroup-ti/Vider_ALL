@@ -28,7 +28,7 @@ The API and worker share the `brilla_data` named volume. Cristal audit records u
 - `GET /agent/runtime/status` — requires `X-API-Key`; reports worker heartbeat age and task counts.
 - `POST /agent/tasks/{task_id}/approve` — requires `X-API-Key`; body accepts a JSON `payload` and queues the task for the worker.
 
-Tasks are created by `POST /agent/think`. A task must have a registered HTTPS tool selected before approval. Tool hosts can be constrained further with `AGENT_ALLOWED_TOOL_HOSTS` (comma-separated hostnames).
+Tasks are created by `POST /agent/think`. A task must have a registered HTTPS tool selected before approval. The worker refuses all task execution unless `AGENT_ALLOWED_TOOL_HOSTS` is configured as a comma-separated allowlist of exact hostnames. Set it in the private `.env` file (for example, only the domains you explicitly own or trust).
 
 ## Production requirements and limits
 
