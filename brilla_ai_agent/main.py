@@ -546,3 +546,11 @@ def export_platform_catalog():
                        "status": row["status"], "created_at": row["created_at"]}
                       for row in proposals],
     }
+
+// Persistent MOTION runtime: proposals are inert until explicitly approved.
+try:
+    from .motion_runtime import build_motion_router
+except ImportError:  # Docker image may run main.py as a top-level module
+    from motion_runtime import build_motion_router
+
+app.include_router(build_motion_router(db, now, authorize))
