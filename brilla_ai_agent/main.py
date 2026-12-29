@@ -546,3 +546,13 @@ def export_platform_catalog():
                        "status": row["status"], "created_at": row["created_at"]}
                       for row in proposals],
     }
+
+
+# Cristal update service is exposed as a protected sub-application of Brilla.
+# Its own CRISTAL_UPDATE_API_KEY remains separate from Brilla's AGENT_API_KEY.
+try:
+    from ..cristal_update_api import app as cristal_update_app
+except ImportError:  # Docker image runs main.py as top-level "main"
+    from cristal_update_api import app as cristal_update_app
+
+app.mount("/cristal", cristal_update_app, name="brilla-cristal-update")
