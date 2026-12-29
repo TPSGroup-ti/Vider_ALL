@@ -93,6 +93,10 @@ class ExecuteInput(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class ApproveTaskInput(BaseModel):
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 class CodingJobInput(BaseModel):
     prompt: str = Field(min_length=1, max_length=10000)
 
@@ -195,6 +199,28 @@ def think(item: ThinkInput):
                       "planned" if selected else "needs_tool", "{}", now(), now()))
     return {"ok": True, "task_id": task_id, "selected_tool": dict(selected) if selected else None,
             "related_memory": related, "status": "planned" if selected else "needs_tool"}
+
+
+@app.post("/agent/tasks/{task_id}/approve", dependencies=[Depends(authorize)])
+def approve_task(task_id: str, item: ApproveTaskInput):
+    """Approve a planned tool task for the always-on worker; no shell execution is allowed."""
+    with db() as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task["status"] != "planned":
+            raise HTTPException(status_code=409, detail="Only planned tasks can be approved")
+        if not task["tool_id"]:
+            raise HTTPException(status_code=409, detail="No registered tool is selected")
+        tool = conn.execute("SELECT id FROM tools WHERE id=?", (task["tool_id"],)).fetchone()
+        if tool is None:
+            raise HTTPException(status_code=409, detail="Registered tool no longer exists")
+        conn.execute(
+            "UPDATE tasks SET status='approved',payload=?,updated_at=? WHERE id=? AND status='planned'",
+            (json.dumps(item.payload), now(), task_id),
+        )
+    return {"ok": True, "task_id": task_id, "status": "approved",
+            "execution": "queued_for_always_on_worker"}
 
 
 @app.post("/agent/execute", dependencies=[Depends(authorize)])
