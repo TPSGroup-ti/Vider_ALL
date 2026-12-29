@@ -38,6 +38,8 @@ services:
     depends_on:
       brilla-coding-api:
         condition: service_healthy
+    healthcheck:
+      disable: true
 
 volumes:
   brilla_data:
