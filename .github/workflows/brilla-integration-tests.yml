@@ -24,6 +24,7 @@ jobs:
         env:
           AGENT_API_KEY: ci-agent-key
           CRISTAL_UPDATE_API_KEY: ci-cristal-key
+          AGENT_ALLOWED_TOOL_HOSTS: example.com
         run: docker compose -f docker-compose.brilla.yml config --quiet
       - name: Build Brilla API and worker image
         run: docker build -f brilla_ai_agent/Dockerfile -t brilla-coding-api:ci .
