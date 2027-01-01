@@ -547,7 +547,7 @@ def export_platform_catalog():
                       for row in proposals],
     }
 
-// Persistent MOTION runtime: proposals are inert until explicitly approved.
+# Persistent MOTION runtime: proposals are inert until explicitly approved.
 try:
     from .motion_runtime import build_motion_router
 except ImportError:  # Docker image may run main.py as a top-level module
